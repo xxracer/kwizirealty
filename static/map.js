@@ -1295,7 +1295,13 @@
         const media = ad.mediaType === 'video'
           ? `<video src="${ad.mediaUrl}" autoplay loop muted playsinline></video>`
           : `<img src="${ad.mediaUrl}" alt="${(ad.title || '').replace(/"/g, '&quot;')}"/>`;
-        el.innerHTML = `<span class="sponsored">Sponsored</span><a href="${ad.targetUrl || '#'}" target="_blank" rel="noopener">${media}</a>`;
+        const rawTarget = String(ad.targetUrl || '');
+        const isPhone = /^[+]?[\d\s().-]{7,}$/.test(rawTarget);
+        const adHref = isPhone
+          ? 'sms:' + rawTarget.replace(/[^\d+]/g, '')
+          : (rawTarget || '#');
+        const adTarget = isPhone ? '' : ' target="_blank" rel="noopener"';
+        el.innerHTML = `<span class="sponsored">Sponsored</span><a href="${adHref.replace(/"/g, '&quot;')}"${adTarget}>${media}</a>`;
         el.hidden = false;
       });
 

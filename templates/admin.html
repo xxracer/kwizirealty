@@ -762,7 +762,7 @@
           <div class="grid2">
             <div><span class="label">Campaign Title</span><input id="ad-title" type="text" placeholder="e.g. Summer Sale 2026"/></div>
             <div><span class="label">Name of Beneficiary</span><input id="ad-beneficiary" type="text" placeholder="e.g. Susy"/></div>
-            <div style="grid-column:1/-1"><span class="label">Link or Phone Number (Where they go when clicked)</span><input id="ad-url" type="text" placeholder="https://example.com or +1 555-0123"/></div>
+            <div style="grid-column:1/-1"><span class="label">Link or Phone Number (a phone opens the SMS app when clicked)</span><input id="ad-url" type="text" placeholder="https://example.com or +1 555-0123 (opens SMS)"/></div>
             <div style="grid-column:1/-1">
               <span class="label">Banner Placement (where the ad appears relative to the map)</span>
               <select id="ad-placement">
@@ -2069,7 +2069,7 @@
           ? `<video src="${a.mediaUrl}" muted loop autoplay playsinline></video>`
           : `<img src="${a.mediaUrl}" alt="${a.title}"/>`;
         const link = a.targetUrl || '';
-        const href = /^\+|^\d/.test(link) ? `tel:${link}` : link || '#';
+        const href = /^[+]?[\d\s().-]{7,}$/.test(link) ? `sms:${link.replace(/[^\d+]/g, '')}` : link || '#';
         return `<div class="ad-card">
           <div class="media">${media}<span class="badge ${a.status}">${a.status}</span></div>
           <div class="body">

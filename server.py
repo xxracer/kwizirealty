@@ -505,6 +505,27 @@ def api_diag():
     return JSONResponse(out)
 
 
+@app.get("/api/ad-media/{ad_id}")
+def api_ad_media(ad_id: str):
+    """Campaign image/video stored in MotherDuck (ads no longer need Storage)."""
+    try:
+        import md_data
+
+        row = md_data._connection().execute(
+            "SELECT content_type, data FROM ad_media WHERE ad_id = ?", [ad_id]
+        ).fetchone()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=503, detail=f"ad media unavailable: {str(exc)[:120]}") from None
+    if not row:
+        raise HTTPException(status_code=404, detail="Ad media not found")
+    ctype, data = row
+    return Response(
+        content=bytes(data),
+        media_type=ctype or "application/octet-stream",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 @app.get("/api/zip-fallback")
 def api_zip_fallback():
     """Rows that were placed by proximity (approximate ZIP fallback).

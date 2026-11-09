@@ -52,9 +52,28 @@ def create_ad(title: str, target_url: str, placement: str, content: bytes,
 
     ext = (filename.rsplit(".", 1)[-1] if "." in filename else "bin").lower()[:8]
     media_type = "video" if content_type.startswith("video/") else "image"
-    object_path = f"ads/{int(time.time())}-{uuid.uuid4().hex[:8]}.{ext}"
-    _upload_object(object_path, content, content_type or "application/octet-stream")
-    media_url = _set_download_token(object_path)
+    ad_id = f"ad-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+    object_path = ""
+    media_url = ""
+    # PRIMARY: the media lives in MotherDuck (Firebase Storage can be down/402).
+    try:
+        import md_data
+
+        con = md_data._connection()
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS ad_media ("
+            "ad_id VARCHAR PRIMARY KEY, content_type VARCHAR, data BLOB, created_at TIMESTAMP)"
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO ad_media (ad_id, content_type, data, created_at) "
+            "VALUES (?, ?, ?, now())",
+            [ad_id, content_type or "application/octet-stream", content],
+        )
+        media_url = f"/api/ad-media/{ad_id}"
+    except Exception:  # noqa: BLE001 - fall back to Storage
+        object_path = f"ads/{int(time.time())}-{uuid.uuid4().hex[:8]}.{ext}"
+        _upload_object(object_path, content, content_type or "application/octet-stream")
+        media_url = _set_download_token(object_path)
 
     record = {
         "title": title.strip(),
@@ -67,7 +86,7 @@ def create_ad(title: str, target_url: str, placement: str, content: bytes,
         "status": "active",
         "createdAt": int(time.time() * 1000),
     }
-    doc_id = fd.fs_write("ads", f"ad-{int(time.time())}-{uuid.uuid4().hex[:6]}", record)
+    doc_id = fd.fs_write("ads", ad_id, record)
     return {"id": doc_id, **record}
 
 
@@ -86,6 +105,12 @@ def set_placement(ad_id: str, placement: str) -> None:
 def delete_ad(ad_id: str) -> None:
     ad = next((a for a in list_ads() if a.get("_id") == ad_id), None)
     fd.fs_delete("ads", ad_id)
+    try:
+        import md_data
+
+        md_data._connection().execute("DELETE FROM ad_media WHERE ad_id = ?", [ad_id])
+    except Exception:  # noqa: BLE001
+        pass
     path = (ad or {}).get("mediaPath")
     if path:
         bucket = _storage_bucket()
