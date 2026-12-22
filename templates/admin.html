@@ -348,6 +348,7 @@
 </style>
 </head>
 <body>
+{% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
 <div class="cms">
   <aside class="cms-aside">
     <div class="cms-aside-head">
@@ -379,6 +380,28 @@
 
       <!-- DASHBOARD -->
       <section id="view-dashboard">
+        <!-- Data source: what the map reads now (Real_Stat's shared tables). -->
+        <div class="card2" id="data-source">
+          <h3>Data source</h3>
+          <p class="muted" style="font-size:.8rem;margin:.25rem 0 .75rem">
+            Property data and polygons are no longer uploaded here. They come from the shared
+            pipeline <code>houston-realestate/scripts/monthly_update.py</code>, which RESDOGS and
+            Real_Stat both read. Put new CSVs or boundary GeoJSON files in its <code>data/</code>
+            folder and run it; the map picks up new boundary files automatically within
+            <span id="ds-check">10</span> minutes.
+          </p>
+          <p class="muted" style="font-size:.8rem;margin:0 0 .75rem">
+            Data version: <strong id="ds-version">—</strong>
+            <span id="ds-version-note"></span>
+          </p>
+          <table class="tbl"><thead><tr><th>Table</th><th>Rows</th><th>Last close date</th><th>With subdivision</th></tr></thead>
+            <tbody id="ds-tables"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table>
+          <table class="tbl" style="margin-top:.75rem"><thead><tr><th>Boundary</th><th>File on R2</th><th>Polygons</th><th>Version</th></tr></thead>
+            <tbody id="ds-boundaries"></tbody></table>
+        </div>
+
+        <!-- Retired: the CSV-upload dashboard (RESDOGS' own `properties` table). -->
+        <div id="legacy-dashboard" hidden>
         <div class="kpi6">
           <div class="stat-tile"><div class="ic blue" id="ic-files"></div><div><div class="v" id="kpi-files">—</div><div class="k">Uploaded files</div></div></div>
           <div class="stat-tile"><div class="ic emerald" id="ic-rows"></div><div><div class="v" id="kpi-uploaded">—</div><div class="k">Uploaded rows</div></div></div>
@@ -518,6 +541,7 @@
         </div>
 
         <div class="card2"><h3>Pending upload sessions</h3><div id="pending-body"></div></div>
+        </div>
       </section>
 
       <!-- DATA SECTION -->
@@ -762,7 +786,7 @@
           <div class="grid2">
             <div><span class="label">Campaign Title</span><input id="ad-title" type="text" placeholder="e.g. Summer Sale 2026"/></div>
             <div><span class="label">Name of Beneficiary</span><input id="ad-beneficiary" type="text" placeholder="e.g. Susy"/></div>
-            <div style="grid-column:1/-1"><span class="label">Link or Phone Number (Where they go when clicked)</span><input id="ad-url" type="text" placeholder="https://example.com or +1 555-0123"/></div>
+            <div style="grid-column:1/-1"><span class="label">Link or Phone Number (a phone opens the SMS app when clicked)</span><input id="ad-url" type="text" placeholder="https://example.com or +1 555-0123 (opens SMS)"/></div>
             <div style="grid-column:1/-1">
               <span class="label">Banner Placement (where the ad appears relative to the map)</span>
               <select id="ad-placement">
@@ -973,7 +997,7 @@
   };
 
   const SECTIONS = [
-    { id: 'dashboard', label: 'Dashboard', sub: 'Overview of all data' },
+    { id: 'dashboard', label: 'Dashboard', sub: 'What the map reads: the shared pipeline data' },
     { id: 'sales', label: 'Sales Data', sub: 'Sold prices & history', category: 'sales',
       cols: 'MLS Number · Close Date · Close Price · SF · Latitude · Longitude',
       hint: 'The sold-price CSVs exported from HAR (one file per month or one big file).',
@@ -1054,14 +1078,18 @@
     state.account = account;
     buildNav(isAdmin);
     await loadGate();
-    if (isAdmin) { await loadStatus(); loadMissing(); loadNoData(); show('dashboard'); }
+    if (isAdmin) { show('dashboard'); }
     else { show('users'); }
   });
   $('signout').addEventListener('click', () => signOut(auth));
 
   // ── navigation ────────────────────────────────────────────────────────────
+  // Data and boundary uploads are retired (shared pipeline: monthly_update.py).
+  const RETIRED_SECTIONS = new Set(['sales', 'rent', 'tax', 'current', 'current-sales', 'current-rent', 'current-tax', 'areas']);
+
   function buildNav(isAdmin) {
-    const list = isAdmin ? SECTIONS : SECTIONS.filter((s) => s.id === 'users');
+    const list = (isAdmin ? SECTIONS : SECTIONS.filter((s) => s.id === 'users'))
+      .filter((s) => !RETIRED_SECTIONS.has(s.id));
     const children = new Set(['current-sales', 'current-rent', 'current-tax']);
     let html = '';
     list.forEach((s) => {
@@ -1077,6 +1105,7 @@
   }
 
   function show(id) {
+    if (RETIRED_SECTIONS.has(id)) id = 'dashboard';
     state.section = id;
     document.querySelectorAll('#cms-nav [data-section]').forEach((b) => b.classList.toggle('active', b.dataset.section === id));
     ['view-dashboard', 'view-section', 'view-areas', 'view-ads', 'view-users'].forEach((v) => $(v).classList.add('hidden'));
@@ -1084,7 +1113,7 @@
     $('cms-section-title').textContent = sec.label.replace(/^└ /, '');
     $('cms-section-sub').textContent = sec.sub;
     if (DATA_SECTIONS.includes(id)) { loadSectionGaps(id); renderUploadErrors(id); }
-    if (id === 'dashboard') { $('view-dashboard').classList.remove('hidden'); loadStatus(); loadPending(); }
+    if (id === 'dashboard') { $('view-dashboard').classList.remove('hidden'); loadDataSource(); }
     else if (id === 'areas') { $('view-areas').classList.remove('hidden'); loadBoundaries(); syncTargetLabel(); }
     else if (id === 'ads') { $('view-ads').classList.remove('hidden'); loadAds(); paintSizeBox(); }
     else if (id === 'users') {
@@ -1100,7 +1129,27 @@
     }
   }
 
-  // ── dashboard ─────────────────────────────────────────────────────────────
+  // ── dashboard: data source ────────────────────────────────────────────────
+  async function loadDataSource() {
+    try {
+      const d = await api('/api/admin/data-source');
+      $('ds-check').textContent = String(Math.round((d.r2CheckEverySeconds || 600) / 60));
+      $('ds-version').textContent = d.dataVersion || 'no marker yet';
+      $('ds-version-note').textContent = d.markerReadable
+        ? `(new data shows up within ${Math.round((d.checkEverySeconds || 60) / 60)} min of a pipeline run)`
+        : '(falling back to refreshing every few minutes; the next monthly_update.py run publishes the marker)';
+      $('ds-tables').innerHTML = (d.tables || []).map((t) => t.error
+        ? `<tr><td>${esc(t.table)}</td><td colspan="3" class="muted">${esc(t.error)}</td></tr>`
+        : `<tr><td>${esc(t.table)}</td><td>${fmt(t.rows)}</td><td>${esc(t.lastClose)}</td><td>${fmt(t.withSubdivision)}</td></tr>`).join('');
+      $('ds-boundaries').innerHTML = (d.boundaries || []).map((b) => b.error
+        ? `<tr><td>${esc(b.boundary)}</td><td>${esc(b.file)}</td><td colspan="2" class="muted">${esc(b.error)}</td></tr>`
+        : `<tr><td>${esc(b.boundary)}</td><td>${esc(b.file)}</td><td>${fmt(b.polygons)}</td><td class="muted">${esc(String(b.version || '').replace(/"/g, '').slice(0, 12))}</td></tr>`).join('');
+    } catch (err) {
+      $('ds-tables').innerHTML = `<tr><td colspan="4" class="muted">Could not load: ${esc(err.message || err)}</td></tr>`;
+    }
+  }
+
+  // ── dashboard (legacy CSV pipeline, retired) ──────────────────────────────
   async function loadStatus() {
     try {
       const s = await api('/api/admin/status');
@@ -2069,7 +2118,7 @@
           ? `<video src="${a.mediaUrl}" muted loop autoplay playsinline></video>`
           : `<img src="${a.mediaUrl}" alt="${a.title}"/>`;
         const link = a.targetUrl || '';
-        const href = /^\+|^\d/.test(link) ? `tel:${link}` : link || '#';
+        const href = /^[+]?[\d\s().-]{7,}$/.test(link) ? `sms:${link.replace(/[^\d+]/g, '')}` : link || '#';
         return `<div class="ad-card">
           <div class="media">${media}<span class="badge ${a.status}">${a.status}</span></div>
           <div class="body">

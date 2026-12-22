@@ -58,7 +58,7 @@ DEFAULT_METRIC = "Close Price"
 BOUNDARIES = [
     {"key": "subdivisions", "name": "Subdivisions", "short": "Subdivisions", "premium": True},
     {"key": "zipcodes", "name": "Zip Codes", "short": "Zip Codes", "premium": False},
-    {"key": "highschools", "name": "School Districts", "short": "Districts", "premium": True},
+    {"key": "highschools", "name": "High Schools", "short": "High", "premium": True},
     {"key": "elementary", "name": "Elementary", "short": "Elementary", "premium": True},
     {"key": "areas", "name": "Custom Areas", "short": "Custom", "premium": False},
     {"key": "middle", "name": "Middle Schools", "short": "Middle", "premium": True},
