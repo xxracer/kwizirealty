@@ -13,6 +13,7 @@ Routes:
   GET  /api/status          the dataset status (summary bar)
 """
 
+import readonly  # noqa: F401 - must load first: installs the READ_ONLY guard
 import json
 import os
 import time
@@ -61,6 +62,7 @@ app = FastAPI(title="RESDOGS", docs_url=None, redoc_url=None)
 # The boundary GeoJSON and the map payload compress ~4-5x.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+templates.env.globals["read_only"] = readonly.ENABLED
 
 # Bumped once per process: the browser always picks up a new CSS/JS build.
 ASSET_VERSION = str(int(time.time()))
@@ -101,9 +103,16 @@ def _filters_from_query(q) -> dict:
     return f
 
 
-def _selected_from_query(q) -> list[str]:
+def _selected_from_query(q) -> list[int]:
+    """The selection as poly_ids (`selected=12|57|301`), like Real_Stat's
+    selected_poly_ids. Anything that is not an integer is ignored."""
     raw = q.get("selected") or ""
-    return [v for v in raw.split("|") if v]
+    out = []
+    for v in raw.split("|"):
+        v = v.strip()
+        if v.isdigit():
+            out.append(int(v))
+    return out
 
 
 # ── pages ────────────────────────────────────────────────────────────────────
@@ -182,26 +191,9 @@ def api_map(
             status_code=200,
         )
 
-    # The polygons' display names (the owner's "west memorial" fix).
-    poly_meta = []
-    for feat in features:
-        props = feat.get("properties") or {}
-        raw = props.get("name")
-        if raw in (None, ""):
-            for key in ("NAME", "Name", "Zip_Code", "Subdivision"):
-                if props.get(key) not in (None, ""):
-                    raw = props[key]
-                    break
-        poly_meta.append({
-            "name": fd.clean_boundary_name(raw),
-            "label": fd.expand_boundary_name(raw),
-        })
-
-    # Per-polygon values.
-    if boundary == "areas":
-        values = engine.aggregate_by_geometry(metric, boundary, filters, period)
-    else:
-        values = engine.aggregate_by_name(metric, boundary, filters, period)
+    # Per-polygon values keyed by poly_id. Names and labels travel once, with
+    # the geometry (/api/geojson) — not on every recolour.
+    values = engine.aggregate_by_poly(metric, boundary, filters, period)
 
     scale_on = scale == "on"
     # Auto-scale on robust percentiles: a single $1 row must not flatten the
@@ -218,18 +210,12 @@ def api_map(
     if vmax <= vmin:
         vmax = vmin + 1.0
 
-    payload = []
-    for i, feat in enumerate(features):
-        meta = poly_meta[i]
-        name = meta["name"]
-        stat = values.get(name)
-        payload.append({
-            "i": i,
-            "name": name,
-            "label": meta["label"],
-            "value": stat["value"] if stat else None,
-            "count": stat["count"] if stat else 0,
-        })
+    # Real_Stat's metricValues shape: {poly_id: {value, count}}, only the
+    # polygons that have data (JSON object keys are strings).
+    payload = {
+        str(pid): {"value": stat["value"], "count": stat["count"]}
+        for pid, stat in values.items()
+    }
 
     return JSONResponse({
         "boundary": boundary,
@@ -246,7 +232,7 @@ def api_map(
     })
 
 
-_geo_bytes: dict[str, bytes] = {}
+_geo_bytes: dict[str, tuple[int, bytes]] = {}
 
 
 @app.get("/api/geojson")
@@ -258,12 +244,17 @@ def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
     """
     import gzip as _gzip
 
-    if boundary not in _geo_bytes:
-        raw = engine.geojson_payload(boundary)
-        _geo_bytes[boundary] = _gzip.compress(
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    raw = engine.geojson_payload(boundary)
+    # Keyed on the payload object: after an admin upload the engine rebuilds
+    # it, and the poly_ids the browser holds must match the new geometry.
+    hit = _geo_bytes.get(boundary)
+    if hit is None or hit[0] != id(raw):
+        hit = (id(raw), _gzip.compress(
             json.dumps(raw, separators=(",", ":")).encode("utf-8"), 6
-        )
-    body = _geo_bytes[boundary]
+        ))
+        _geo_bytes[boundary] = hit
+    body = hit[1]
     if "gzip" in (request.headers.get("accept-encoding") or ""):
         return Response(
             content=body,
@@ -286,24 +277,28 @@ def api_report(
 ):
     q = request.query_params
     filters = _filters_from_query(q)
-    names = _selected_from_query(q)
     boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
+    poly_ids = _selected_from_query(q)
+    # Only poly_ids that exist in this boundary; a selection that resolves to
+    # no polygon matches nothing (it must not silently become city-wide).
+    valid_ids = engine.valid_poly_ids(boundary, poly_ids)
+    selection = valid_ids if poly_ids else None
 
     # The four report queries are independent — run them concurrently so the
     # card set arrives in ~one query's time, not four.
     from concurrent.futures import ThreadPoolExecutor
 
     with ThreadPoolExecutor(max_workers=6) as pool:
-        f_stats = pool.submit(engine.area_stats, filters, period, names or None, boundary)
-        f_series = pool.submit(engine.time_series, metric, filters, period, boundary, names or None)
-        f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, names or None)
-        f_health = pool.submit(engine.market_health, filters, period, boundary, names or None)
+        f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
+        f_series = pool.submit(engine.time_series, metric, filters, period, boundary, selection)
+        f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
+        f_health = pool.submit(engine.market_health, filters, period, boundary, selection)
         # The forecast always uses the FULL uploaded history (a 5-year trend
         # cannot be fitted on a single month), and the grouped bars show every
         # month of every uploaded year.
-        f_series_all = pool.submit(engine.time_series, metric, filters, 'all', boundary, names or None)
-        f_monthly = pool.submit(engine.monthly_by_year, metric, filters, boundary, names or None)
+        f_series_all = pool.submit(engine.time_series, metric, filters, 'all', boundary, selection)
+        f_monthly = pool.submit(engine.monthly_by_year, metric, filters, boundary, selection)
         stats = f_stats.result()
         series = f_series.result()
         years = f_years.result()
@@ -312,15 +307,14 @@ def api_report(
         monthly = f_monthly.result()
 
     # Top areas: the polygons with the highest values in this selection.
-    values = engine.aggregate_by_name(metric, boundary, filters, period)
-    if names:
-        wanted = set(names)
-        top = sorted(
-            [v for k, v in values.items() if k in wanted],
-            key=lambda d: -(d["value"] or 0),
-        )[:10]
+    values = engine.aggregate_by_poly(metric, boundary, filters, period)
+    if poly_ids:
+        wanted = set(valid_ids)
+        pool_vals = [v for pid, v in values.items() if pid in wanted]
     else:
-        top = sorted(values.values(), key=lambda d: -(d["value"] or 0))[:10]
+        pool_vals = list(values.values())
+    top = sorted(pool_vals, key=lambda d: -(d["value"] or 0))[:10]
+    labels = engine.poly_index(boundary)["labels"]
 
     return JSONResponse({
         "stats": stats,
@@ -330,13 +324,13 @@ def api_report(
         "monthly": monthly,
         "yearBuilt": years,
         "topAreas": [
-            {"name": t["name"], "label": fd.expand_boundary_name(t["name"]),
+            {"poly_id": t["poly_id"], "label": labels[t["poly_id"]],
              "value": t["value"], "count": t["count"]}
             for t in top
         ],
         "metricLabel": METRIC_BY_KEY[metric]["label"],
         "metric": metric,
-        "selectionCount": len(names),
+        "selectionCount": len(valid_ids),
     })
 
 
@@ -383,26 +377,21 @@ def api_search(q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20):
     term = (q or "").strip()
     if not term:
         return JSONResponse({"results": []})
-    features = engine.boundary_features(boundary)
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    pidx = engine.poly_index(boundary)
     scored = []
-    for idx, feat in enumerate(features):
-        props = feat.get("properties") or {}
-        name = props.get("name")
-        if name in (None, ""):
-            for key in ("NAME", "Name", "Zip_Code", "Subdivision"):
-                if props.get(key) not in (None, ""):
-                    name = fd.clean_boundary_name(props[key])
-                    break
-        name = fd.clean_boundary_name(name)
-        if not name:
+    for poly_id, (key, label) in enumerate(zip(pidx["keys"], pidx["labels"])):
+        if not key:
             continue
-        score = _search_score(term, name)
+        # Score the human label too: a key the cleaner garbled
+        # ("THE WESTESTOODLANDS …") must still be found by "woodlands".
+        score = max(_search_score(term, key), _search_score(term, label.upper()))
         if score:
-            scored.append((score, len(name), idx, name))
+            scored.append((score, len(key), poly_id))
     scored.sort(key=lambda s: (-s[0], s[1]))
     results = [
-        {"name": name, "label": fd.expand_boundary_name(name), "index": idx}
-        for _s, _l, idx, name in scored[:limit]
+        {"poly_id": poly_id, "label": pidx["labels"][poly_id]}
+        for _s, _l, poly_id in scored[:limit]
     ]
 
     # Address fallback (needs GOOGLE_MAPS_API_KEY): geocode and return the
@@ -426,7 +415,7 @@ def api_search(q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20):
                 if loc:
                     from shapely.geometry import Point
 
-                    tree, geoms, names, _fids, _bases = engine._get_index(boundary)
+                    tree, geoms, _names, fids, _bases = engine._get_index(boundary)
                     pt = Point(float(loc["lng"]), float(loc["lat"]))
                     hits = [k for k in tree.query(pt) if geoms[k].intersects(pt)]
                     idx = min(hits, key=lambda k: geoms[k].area) if hits else None
@@ -435,8 +424,10 @@ def api_search(q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20):
                         if geoms[idx].distance(pt) * 111.0 > 2.0:
                             idx = None
                     if idx is not None:
-                        name = names[idx]
-                        results = [{"name": name, "label": fd.expand_boundary_name(name), "index": idx}]
+                        # idx is a position in the STRtree, which skips
+                        # unusable features — fids maps it to the poly_id.
+                        poly_id = fids[idx]
+                        results = [{"poly_id": poly_id, "label": pidx["labels"][poly_id]}]
             except Exception as exc:  # noqa: BLE001
                 print("[search] geocode failed:", exc)
 
@@ -569,6 +560,28 @@ def api_filter_count(request: Request):
 
 # ── admin / CMS ──────────────────────────────────────────────────────────────
 
+# RESDOGS' own CSV / boundary uploads are RETIRED. The property data and the
+# polygons come from Real_Stat's pipeline (houston-realestate/scripts/
+# monthly_update.py), which writes the shared tables RESDOGS reads. Uploading
+# here would only fill the old `properties` table, which nothing reads.
+# The endpoints stay (410 Gone) so the change is easy to reverse.
+_UPLOADS_RETIRED_MSG = (
+    "Data and boundary uploads moved to the shared pipeline: run "
+    "scripts/monthly_update.py in houston-realestate. RESDOGS reads its tables."
+)
+
+
+def _uploads_retired() -> None:
+    raise HTTPException(status_code=410, detail=_UPLOADS_RETIRED_MSG)
+
+
+@app.get("/api/admin/data-source")
+def admin_data_source(request: Request):
+    """What the map reads now: the shared tables and boundary files."""
+    admin.verify_admin(request.headers.get("authorization"))
+    return JSONResponse(engine.data_source_status())
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request):
     from fastapi.responses import RedirectResponse
@@ -601,6 +614,7 @@ def admin_status(request: Request):
 @app.post("/api/admin/upload-boundary")
 async def admin_upload_boundary(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     form = await request.form()
     cls = str(form.get("class") or "")
     upload = form.get("file")
@@ -660,12 +674,14 @@ def admin_apply_exact_names(request: Request):
     """Automatic pass: place unplaced rows whose CSV subdivision matches a
     polygon under the normalized name+ZIP bridge (no proximity)."""
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     return JSONResponse(admin.apply_exact_names())
 
 
 @app.post("/api/admin/assign")
 async def admin_assign(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     try:
         body = await request.json()
     except Exception:  # noqa: BLE001
@@ -693,6 +709,7 @@ async def admin_upload_data(request: Request):
     import cms_import
 
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     form = await request.form()
     section = str(form.get("section") or "")
     if section not in cms_import.SECTION_CATEGORY:
@@ -737,6 +754,7 @@ async def admin_commit_session(request: Request):
     import cms_import
 
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     body = await request.json()
     session_id = str(body.get("sessionId") or "")
     if not session_id:
@@ -752,6 +770,7 @@ async def admin_discard_session(request: Request):
     import cms_import
 
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     body = await request.json()
     session_id = str(body.get("sessionId") or "")
     if not session_id:
@@ -765,6 +784,7 @@ def admin_commit_all(request: Request):
     import cms_import
 
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     n = cms_import.commit_all()
     engine._agg_cache.clear()
     engine._ref_date["value"] = None
@@ -776,6 +796,7 @@ def admin_cancel_all(request: Request):
     import cms_import
 
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     n = cms_import.discard_all()
     return JSONResponse({"ok": True, "discarded": n})
 
@@ -826,6 +847,7 @@ async def admin_delete_file(request: Request):
 async def admin_clear_section(request: Request):
     """The CMS "Delete All Data": section files + the rows they created."""
     admin.verify_admin(request.headers.get("authorization"))
+    _uploads_retired()
     body = await request.json()
     return JSONResponse(admin.clear_section(str(body.get("section") or "")))
 

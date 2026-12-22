@@ -29,7 +29,6 @@ from shapely.strtree import STRtree
 
 import firebase_data as fd
 from metrics import (
-    BOUNDARY_GEOM,
     DEFAULT_FILTERS,
     METRIC_BY_KEY,
     period_window,
@@ -43,6 +42,74 @@ GEOM_CACHE_DIR = (
     or ("/tmp/resdogs-boundaries" if os.environ.get("VERCEL") else os.path.join(BASE_DIR, "data", "boundaries"))
 )
 R2_BASE = "https://pub-d823dd0101cc46d5987fa365053fb26e.r2.dev"
+
+# ── Data source: Real_Stat's tables (shared, authoritative) ─────────────────
+#
+# `scripts/monthly_update.py` (houston-realestate) is the ONLY writer of the
+# property data: it ingests the MLS CSVs into `sales` / `rentals`, spatially
+# joins every row to the boundary GeoPackages (integer poly_id_* = row index
+# in the .gpkg) and syncs to MotherDuck. RESDOGS reads those same tables, so
+# both apps show the same numbers.
+#
+# The subquery below exposes them under the column names RESDOGS' queries use,
+# applying the same rules RESDOGS' own CSV import applied (cms_import.py):
+# zeros become NULL, rows without a price or coordinates are skipped, baths =
+# full + half. Nothing is created in the database — it is read-only.
+_SOURCE_COLS = """
+    "MLS Number" AS mls_number,
+    "Address" AS address,
+    "City/Location" AS city,
+    CAST("Zip" AS VARCHAR) AS zip,
+    "Close Price" AS close_price,
+    nullif("Original List Price", 0) AS list_price,
+    coalesce(nullif("Price Sq Ft Sold", 0), nullif("Prc/SF", 0),
+             CASE WHEN "SF" > 0 THEN "Close Price" / "SF" END) AS price_per_sqft,
+    nullif("SF", 0) AS sqft,
+    nullif("Lot Size", 0) AS lot_size,
+    nullif("BR", 0) AS br,
+    nullif(coalesce("FB", 0) + coalesce("HB", 0), 0) AS baths,
+    nullif("YB", 0) AS year_built,
+    nullif("DOM", 0) AS dom,
+    nullif("CDOM", 0) AS cdom,
+    strftime("Close Date", '%Y-%m-%d') AS close_date,
+    year("Close Date") AS close_year,
+    epoch_ms("Close Date") AS close_date_ts,
+    year("Close Date") AS dataset_year,
+    nullif("Maint Fee Amt", 0) AS maint_fee,
+    nullif("Tax Rate", 0) AS tax_rate,
+    nullif("Tax Year", 0) AS tax_year,
+    nullif("Tax Amount", 0) AS tax_amount,
+    "Subdivision" AS subdivisions,
+    "School District" AS school_district,
+    "School Elementary" AS elementary,
+    "School Middle" AS middle,
+    "School High" AS highschools,
+    "Market Area" AS market_area,
+    "Property Type" AS property_type,
+    "Pool Private" AS pool,
+    "Latitude" AS lat,
+    "Longitude" AS lng,
+    NULL::VARCHAR AS upload_session_id,
+    poly_id_subdivisions, poly_id_zip, poly_id_elem, poly_id_middle,
+    poly_id_high, poly_id_neighbors, poly_id_isd
+"""
+_SOURCE_WHERE = '"Close Price" > 0 AND "Latitude" IS NOT NULL AND "Longitude" IS NOT NULL'
+SOURCE = (
+    f"(SELECT {_SOURCE_COLS}, 'sale' AS listing_type FROM sales WHERE {_SOURCE_WHERE} "
+    f"UNION ALL "
+    f"SELECT {_SOURCE_COLS}, 'rent' AS listing_type FROM rentals WHERE {_SOURCE_WHERE}) AS properties"
+)
+
+# RESDOGS boundary key → (Real_Stat GeoPackage on R2, poly_id column).
+# poly_id = the feature's row index in that .gpkg (Real_Stat's load_boundary).
+RS_BOUNDARIES = {
+    "subdivisions": ("subdivisions", "poly_id_subdivisions"),
+    "neighborhoods": ("neighbors", "poly_id_neighbors"),
+    "zipcodes": ("zip", "poly_id_zip"),
+    "highschools": ("high", "poly_id_high"),
+    "elementary": ("elem", "poly_id_elem"),
+    "middle": ("middle", "poly_id_middle"),
+}
 
 # ── SQL helpers ──────────────────────────────────────────────────────────────
 
@@ -62,11 +129,11 @@ def _sql_escape(value) -> str:
 def _filter_sql(f: dict) -> tuple[str, list]:
     """Build the WHERE clause for the property filters.
 
-    Ported from `new kwizi/src/lib/engineCore.ts` `filterProperties`:
-    every bound is ALWAYS applied (the defaults are the outer limits), and a
-    row with a list price must have a sane list-to-sale ratio (50–150 %).
-    That last rule is what drops the corrupt `list_price` rows where a
-    monthly rent leaked into the sale price column.
+    A bound applies only when the user NARROWS it past the default (a min
+    above the default min, or a max below the default max). Untouched
+    filters filter nothing, exactly like Real_Stat — the old always-on
+    defaults silently dropped e.g. every home built before 1920, so area
+    counts disagreed with Real_Stat's for the same data.
 
     Rows with a NULL in a bounded column are kept: the reference app coerces
     them to 0, which would silently delete every row without a year/bed count.
@@ -84,15 +151,27 @@ def _filter_sql(f: dict) -> tuple[str, list]:
         except (TypeError, ValueError):
             return float(d[key])
 
-    def _between(col: str, lo: float, hi: float) -> None:
-        parts.append(f"({col} IS NULL OR ({col} >= {lo} AND {col} <= {hi}))")
+    def _narrowed(expr: str, lo_key: str, hi_key: str) -> str:
+        """`expr >= lo AND expr <= hi`, with only the sides the user moved."""
+        conds = []
+        lo, hi = _v(lo_key), _v(hi_key)
+        if lo > d[lo_key]:
+            conds.append(f"{expr} >= {lo}")
+        if hi < d[hi_key]:
+            conds.append(f"{expr} <= {hi}")
+        return " AND ".join(conds)
 
-    _between("close_price", _v("saleMin"), _v("saleMax"))
-    _between("sqft", _v("sqftMin"), _v("sqftMax"))
-    _between("year_built", _v("yearMin"), _v("yearMax"))
-    _between("br", _v("bedsMin"), _v("bedsMax"))
-    _between("baths", _v("bathsMin"), _v("bathsMax"))
-    _between("lot_size", _v("lotSizeMin"), _v("lotSizeMax"))
+    def _between(col: str, lo_key: str, hi_key: str) -> None:
+        cond = _narrowed(col, lo_key, hi_key)
+        if cond:
+            parts.append(f"({col} IS NULL OR ({cond}))")
+
+    _between("close_price", "saleMin", "saleMax")
+    _between("sqft", "sqftMin", "sqftMax")
+    _between("year_built", "yearMin", "yearMax")
+    _between("br", "bedsMin", "bedsMax")
+    _between("baths", "bathsMin", "bathsMax")
+    _between("lot_size", "lotSizeMin", "lotSizeMax")
 
     # List-to-sale: only filter when the user actually narrows the range.
     # The old app (and the CSVs) count every closed sale by default; forcing
@@ -105,21 +184,20 @@ def _filter_sql(f: dict) -> tuple[str, list]:
         )
 
     # Days on market: cdom when set, otherwise dom.
-    dom_expr = "coalesce(nullif(cdom, 0), dom, 0)"
-    parts.append(f"{dom_expr} BETWEEN {int(_v('domMin'))} AND {int(_v('domMax'))}")
+    dom_cond = _narrowed("coalesce(nullif(cdom, 0), dom, 0)", "domMin", "domMax")
+    if dom_cond:
+        parts.append(f"({dom_cond})")
 
     # Price per sqft falls back to close_price / sqft when the column is empty.
     ppsf_expr = "coalesce(nullif(price_per_sqft, 0), CASE WHEN sqft > 0 THEN close_price::numeric / sqft END)"
-    parts.append(
-        f"({ppsf_expr} IS NULL OR ({ppsf_expr} >= {_v('pricePerSqftMin')} "
-        f"AND {ppsf_expr} <= {_v('pricePerSqftMax')}))"
-    )
+    ppsf_cond = _narrowed(ppsf_expr, "pricePerSqftMin", "pricePerSqftMax")
+    if ppsf_cond:
+        parts.append(f"({ppsf_expr} IS NULL OR ({ppsf_cond}))")
 
     # The rent range binds REAL rents only (owner rule: a sale row has no rent).
-    parts.append(
-        "(listing_type IS DISTINCT FROM 'rent' OR "
-        f"(close_price >= {_v('rentMin')} AND close_price <= {_v('rentMax')}))"
-    )
+    rent_cond = _narrowed("close_price", "rentMin", "rentMax")
+    if rent_cond:
+        parts.append(f"(listing_type IS DISTINCT FROM 'rent' OR ({rent_cond}))")
 
     ptypes = f.get("propertyTypes") or []
     if ptypes:
@@ -158,7 +236,7 @@ def reference_date():
     if _ref_date["value"] is None:
         try:
             rows = fd.sql_rows(
-                "SELECT max(NULLIF(close_date,'')) AS mx FROM properties "
+                f"SELECT max(NULLIF(close_date,'')) AS mx FROM {SOURCE} "
                 "WHERE upload_session_id IS NULL"
             )
             raw = (rows[0] or {}).get("mx") if rows else None
@@ -253,6 +331,7 @@ def invalidate_boundary(boundary: str) -> None:
     with _geom_lock:
         _geom_cache.pop(boundary, None)
         _geojson_cache.pop(boundary, None)
+        _poly_index_cache.pop(boundary, None)
     with _index_lock:
         _index_cache.pop(boundary, None)
 
@@ -299,30 +378,41 @@ def _features_from_bundled(boundary: str) -> list[dict]:
 def boundary_features(boundary: str) -> list[dict]:
     """The polygons for a boundary class, as GeoJSON features.
 
-    Two sources, in order:
-      1. The CURRENT file in the CMS (Firestore + Storage) — what the admin
-         uploads, so the map always shows what the owner last published.
-      2. The R2 gpkg (the old app's geometry) — the fallback, and the only
-         source for the classes the CMS does not carry.
+    The six Real_Stat boundaries come ONLY from Real_Stat's GeoPackages on R2
+    (published by monthly_update.py), with poly_id = row index in the .gpkg —
+    the same ids the shared tables carry. A changed file on R2 is picked up
+    automatically (checked every _R2_CHECK_EVERY seconds).
+
+    Other classes (Custom Areas) keep the CMS → MotherDuck → bundled chain.
     """
+    rs = boundary in RS_BOUNDARIES
+    if rs:
+        layer = RS_BOUNDARIES[boundary][0]
+        before = r2_version(f"{layer}.gpkg")
+        path = _ensure_rs_gpkg(layer)
+        after = r2_version(f"{layer}.gpkg")
+        if before and after and before != after:
+            print(f"[engine] {layer}.gpkg changed on R2 — reloading {boundary}")
+            invalidate_boundary(boundary)
+
     with _geom_lock:
         if boundary in _geom_cache:
             return _geom_cache[boundary]
 
     features: list[dict] = []
-    try:
-        fc = fd.fetch_boundary_geojson(boundary)
-        if fc.get("features"):
-            features = fc["features"]
-    except Exception as exc:  # noqa: BLE001 - fall back to R2
-        print(f"[engine] CMS boundary for {boundary} unavailable: {exc}")
-
-    if not features:
-        features = _features_from_motherduck(boundary)
-    if not features:
-        features = _features_from_bundled(boundary)
-    if not features:
-        features = _features_from_r2(boundary)
+    if rs:
+        features = _features_from_rs(boundary, path) if path else []
+    else:
+        try:
+            fc = fd.fetch_boundary_geojson(boundary)
+            if fc.get("features"):
+                features = fc["features"]
+        except Exception as exc:  # noqa: BLE001 - fall back
+            print(f"[engine] CMS boundary for {boundary} unavailable: {exc}")
+        if not features:
+            features = _features_from_motherduck(boundary)
+        if not features:
+            features = _features_from_bundled(boundary)
 
     # A single NULL geometry makes the whole collection invalid for MapLibre
     # (the map then draws nothing at all), and degenerate rings make shapely
@@ -350,11 +440,13 @@ def boundary_features(boundary: str) -> list[dict]:
     # so each polygon keeps its own stats.
     from collections import Counter
 
-    base_names = [fd.clean_boundary_name(_feature_name(f)) for f in valid]
+    raw_names = [_feature_name(f) for f in valid]
+    base_names = [fd.clean_boundary_name(r) for r in raw_names]
     totals = Counter(base_names)
     seen = Counter()
-    for feat, base in zip(valid, base_names):
+    for pos, (feat, raw, base) in enumerate(zip(valid, raw_names, base_names)):
         name = base
+        suffix = ""
         if base and totals[base] > 1:
             seen[base] += 1
             props = feat.setdefault("properties", {})
@@ -362,12 +454,20 @@ def boundary_features(boundary: str) -> list[dict]:
             suffix = f" ({zipc})" if zipc not in (None, "") else f" #{seen[base]}"
             candidate = base + suffix
             if candidate in totals:  # the ZIP alone was not unique
-                candidate = base + f" #{seen[base]}"
+                suffix = f" #{seen[base]}"
+                candidate = base + suffix
             name = candidate
             totals[name] += 1
         props = feat.setdefault("properties", {})
         props["base_name"] = base
         props["name"] = name
+        # Real_Stat's model: a polygon is referenced by an integer poly_id.
+        # Real_Stat boundaries carry their .gpkg row index (set by the loader,
+        # stable even when a row with no geometry is skipped); other classes
+        # use their position in this list.
+        if not rs:
+            props["poly_id"] = pos
+        props["label"] = _display_label(raw) + suffix
     features = valid
 
     with _geom_lock:
@@ -375,40 +475,124 @@ def boundary_features(boundary: str) -> list[dict]:
     return features
 
 
-def _features_from_r2(boundary: str) -> list[dict]:
-    """Read a boundary class from the old app's R2 GeoPackage."""
-    layer = BOUNDARY_GEOM.get(boundary)
-    if not layer:
-        return []
-    local = os.path.join(GEOM_CACHE_DIR, f"{layer}.gpkg")
-    if not os.path.exists(local):
-        url = f"{R2_BASE}/{layer}.gpkg"
+_R2_CHECK_EVERY = 600.0          # seconds between freshness checks per file
+_r2_state: dict[str, dict] = {}   # file name -> {"etag": str, "checked": float}
+_r2_lock = threading.Lock()
+
+
+def _r2_etag(fname: str) -> str | None:
+    """The R2 object's current version (ETag, or Last-Modified)."""
+    import urllib.request
+    req = urllib.request.Request(
+        f"{R2_BASE}/{fname}", method="HEAD", headers={"User-Agent": "kwizi-resdogs"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.headers.get("ETag") or r.headers.get("Last-Modified")
+
+
+def _ensure_rs_gpkg(layer: str) -> str | None:
+    """Local copy of Real_Stat's <layer>.gpkg, re-downloaded when R2 changes."""
+    return ensure_r2_file(f"{layer}.gpkg")
+
+
+def r2_version(fname: str) -> str | None:
+    return (_r2_state.get(fname) or {}).get("etag")
+
+
+def ensure_r2_file(fname: str) -> str | None:
+    """Local copy of a Real_Stat file on R2 (.gpkg / .pmtiles), re-downloaded
+    when R2 has a new version (checked every _R2_CHECK_EVERY seconds)."""
+    local = os.path.join(GEOM_CACHE_DIR, fname)
+    sidecar = local + ".etag"
+    now = time.time()
+    with _r2_lock:
+        st = _r2_state.get(fname)
+        if st and os.path.exists(local) and now - st["checked"] < _R2_CHECK_EVERY:
+            return local
+        stored = None
+        if os.path.exists(sidecar):
+            with open(sidecar, encoding="utf-8") as fh:
+                stored = fh.read().strip() or None
         try:
-            _download(url, local)
-        except Exception as exc:  # noqa: BLE001
-            print(f"[engine] R2 boundary {layer} unavailable: {exc}")
-            return []
+            etag = _r2_etag(fname)
+        except Exception as exc:  # noqa: BLE001 - offline: keep the local copy
+            print(f"[engine] R2 check for {fname} failed: {exc}")
+            etag = None
+        if not os.path.exists(local) or (etag and etag != stored):
+            try:
+                _download(f"{R2_BASE}/{fname}", local + ".tmp")
+                os.replace(local + ".tmp", local)
+                if etag:
+                    with open(sidecar, "w", encoding="utf-8") as fh:
+                        fh.write(etag)
+                stored = etag
+                print(f"[engine] downloaded {fname} ({etag})")
+            except Exception as exc:  # noqa: BLE001
+                print(f"[engine] R2 download of {fname} failed: {exc}")
+                if not os.path.exists(local):
+                    return None
+        _r2_state[fname] = {"etag": etag or stored, "checked": now}
+        return local
+
+
+def _rs_name_col(columns: list[str], boundary: str) -> str | None:
+    """Real_Stat's _name_col(): the same name column per boundary kind."""
+    if boundary == "zipcodes":
+        cands = ["Zip_Code", "ZIP", "Zip", "ZipCode", "ZCTA5CE10", "GEOID10", "GEOID", "NAME"]
+    elif boundary in ("elementary", "middle", "highschools"):
+        cands = ["Name", "SCHOOL", "SCHOOLNAME", "SCHOOL_NAME", "NAME", "CAMPUS",
+                 "CAMPUSNAME", "ZONE", "ZONENAME"]
+    elif boundary == "neighborhoods":
+        cands = ["name", "Name", "NAME", "neighborhood", "Neighborhood", "NEIGHBORHOOD"]
+    else:
+        cands = ["Subdivision", "SUBDIVISION", "Name", "NAME", "Neighborhood", "NEIGHBORHOOD"]
+    for c in cands:
+        if c in columns:
+            return c
+    return columns[0] if columns else None
+
+
+def _features_from_rs(boundary: str, path: str) -> list[dict]:
+    """Real_Stat's GeoPackage as features, poly_id = .gpkg row index.
+
+    Mirrors Real_Stat's load_boundary(): make_valid + simplify(0.0001,
+    preserve_topology). A row without usable geometry is skipped, but every
+    other row keeps its own index, so the ids always match the tables.
+    """
     try:
         import pyogrio
         import shapely
         # geopandas is NOT needed: the low-level reader returns the WKB
         # geometry column plus one array per attribute column.
-        meta, _index, geometry, fields = pyogrio.raw.read(local, layer=0)
+        meta, _index, geometry, fields = pyogrio.raw.read(path, layer=0)
     except Exception as exc:  # noqa: BLE001
-        print(f"[engine] cannot read {local}: {exc}")
+        print(f"[engine] cannot read {path}: {exc}")
+        return []
+    # Real_Stat's load_boundary() reprojects to EPSG:4326; do the same.
+    # subdivisions.gpkg is stored in Web Mercator (EPSG:3857), whose inverse
+    # is closed-form — no pyproj needed.
+    crs = str(meta.get("crs") or "EPSG:4326").upper()
+    mercator = any(code in crs for code in ("3857", "900913", "102100", "102113"))
+    if not mercator and "4326" not in crs and "CRS84" not in crs:
+        print(f"[engine] ERROR {path}: unsupported CRS {crs}; expected EPSG:4326 or 3857")
         return []
 
-    meta_fields = meta.get("fields")
-    columns = list(meta_fields) if meta_fields is not None else []
-    by_name = {name: fields[i] for i, name in enumerate(columns)}
+    def _to_wgs84(xy):
+        import numpy as np
+        r = 6378137.0
+        lon = np.degrees(xy[:, 0] / r)
+        lat = np.degrees(2.0 * np.arctan(np.exp(xy[:, 1] / r)) - np.pi / 2.0)
+        return np.column_stack([lon, lat])
 
-    name_col = None
-    for cand in ("NAME", "Name", "Zip_Code", "boundary_name_caps", "poly_name", "name"):
-        if cand in by_name:
-            name_col = cand
-            break
-    if name_col is None:
-        name_col = columns[0] if columns else None
+    columns = list(meta.get("fields") if meta.get("fields") is not None else [])
+    by_name = {name: fields[i] for i, name in enumerate(columns)}
+    name_col = _rs_name_col(columns, boundary)
+
+    def _val(col, i):
+        if col not in by_name:
+            return None
+        v = by_name[col][i]
+        return v.item() if hasattr(v, "item") else v
 
     features = []
     for i, wkb in enumerate(geometry):
@@ -416,17 +600,28 @@ def _features_from_r2(boundary: str) -> list[dict]:
             continue
         try:
             geom = shapely.from_wkb(bytes(wkb))
+            if mercator:
+                geom = shapely.transform(geom, _to_wgs84)
+            geom = shapely.make_valid(geom)
+            geom = shapely.simplify(geom, 0.0001, preserve_topology=True)
+            if geom.geom_type == "GeometryCollection":
+                # make_valid can return polygons + stray lines/points; keep
+                # the polygonal parts (dropping the feature lost its data).
+                parts = [p for p in shapely.get_parts(geom)
+                         if p.geom_type in ("Polygon", "MultiPolygon")]
+                geom = shapely.union_all(parts) if parts else None
         except Exception:  # noqa: BLE001
             continue
         if geom is None or geom.is_empty:
             continue
-        raw = by_name[name_col][i] if name_col else ""
-        if hasattr(raw, "item"):  # numpy scalar -> plain Python value
-            raw = raw.item()
         features.append({
             "type": "Feature",
             "geometry": geom.__geo_interface__,
-            "properties": {"Name": raw, "_id": int(i)},
+            "properties": {
+                "Name": _val(name_col, i) if name_col else "",
+                "Zip_Code": _val("Zip_Code", i),
+                "poly_id": int(i),
+            },
         })
     return features
 
@@ -509,7 +704,8 @@ def _round_coords(value, ndigits: int = 5):
 def geojson_payload(boundary: str) -> dict:
     """The polygons as a display-ready FeatureCollection (cached).
 
-    Each feature carries `name` (the match key) and `label` (the human name).
+    Each feature carries `poly_id` (the reference everything uses, as in
+    Real_Stat), `name` (normalized, for search) and `label` (the human name).
     """
     with _geom_lock:
         cached = _geojson_cache.get(boundary)
@@ -519,11 +715,6 @@ def geojson_payload(boundary: str) -> dict:
     out = []
     for feat in boundary_features(boundary):
         props = feat.get("properties") or {}
-        raw = None
-        for key in ("name", "NAME", "Name", "Zip_Code", "Subdivision"):
-            if props.get(key) not in (None, ""):
-                raw = props[key]
-                break
         geom = feat.get("geometry") or {}
         out.append({
             "type": "Feature",
@@ -532,8 +723,9 @@ def geojson_payload(boundary: str) -> dict:
                 "coordinates": _round_coords(geom.get("coordinates")),
             },
             "properties": {
-                "name": fd.clean_boundary_name(raw),
-                "label": fd.expand_boundary_name(raw),
+                "poly_id": int(props["poly_id"]),
+                "name": fd.clean_boundary_name(props.get("name")),
+                "label": props.get("label") or "",
             },
         })
     payload = {"type": "FeatureCollection", "features": out}
@@ -551,8 +743,72 @@ def _feature_name(feature: dict) -> str:
     return ""
 
 
+def _display_label(raw) -> str:
+    """Human label from the ORIGINAL boundary name (never the cleaned key,
+    whose abbreviation folding can garble a name — "HOUSTON S")."""
+    v = " ".join(str(raw or "").split())
+    return v.title() if v.isupper() or v.islower() else v
+
+
+# ── poly_id (Real_Stat-style polygon references) ────────────────────────────
+#
+# A polygon is referenced by an integer poly_id everywhere: in the shared
+# tables (poly_id_* columns written by monthly_update.py), in the API and in
+# the browser. For Real_Stat boundaries it is the row index in the .gpkg.
+
+_poly_index_cache: dict[str, dict] = {}
+
+
+def poly_index(boundary: str) -> dict:
+    """{keys[pid], labels[pid], valid{pid}} — lists indexed by poly_id."""
+    with _geom_lock:
+        hit = _poly_index_cache.get(boundary)
+        if hit is not None:
+            return hit
+    feats = boundary_features(boundary)
+    size = max((int(f["properties"]["poly_id"]) for f in feats), default=-1) + 1
+    keys, labels = [""] * size, [""] * size
+    for feat in feats:
+        props = feat.get("properties") or {}
+        pid = int(props["poly_id"])
+        keys[pid] = fd.clean_boundary_name(props.get("name"))
+        labels[pid] = props.get("label") or fd.expand_boundary_name(props.get("name"))
+    idx = {"keys": keys, "labels": labels,
+           "valid": {int(f["properties"]["poly_id"]) for f in feats}}
+    with _geom_lock:
+        _poly_index_cache[boundary] = idx
+    return idx
+
+
+def valid_poly_ids(boundary: str, poly_ids) -> list[int]:
+    """The poly_ids that exist in this boundary (others dropped)."""
+    valid = poly_index(boundary)["valid"]
+    out = []
+    for p in poly_ids or []:
+        try:
+            i = int(p)
+        except (TypeError, ValueError):
+            continue
+        if i in valid and i not in out:
+            out.append(i)
+    return out
+
+
+def _selection_sql(col: str | None, poly_ids: list[int] | None) -> str:
+    """` AND col IN (1, 2, 3)` for a selection of poly_ids (integers only).
+
+    None = no selection (everything); [] = a selection that resolved to no
+    polygon, which must match nothing, not silently become city-wide.
+    """
+    if poly_ids is None or col is None:
+        return ""
+    if not poly_ids:
+        return " AND FALSE"
+    return " AND " + col + " IN (" + ", ".join(str(int(p)) for p in poly_ids) + ")"
+
+
 def _build_index(boundary: str):
-    """(STRtree, geoms, names) for a boundary class."""
+    """(STRtree, geoms, names, poly_ids, base_names) for a boundary class."""
     features = boundary_features(boundary)
     geoms, names, feature_ids, base_names = [], [], [], []
     import shapely
@@ -577,13 +833,11 @@ def _build_index(boundary: str):
             if geom is None or geom.is_empty:
                 continue
         name = fd.clean_boundary_name(_feature_name(feat))
-        if not name:
-            continue
         props = feat.get("properties") or {}
         base = fd.clean_boundary_name(props.get("base_name") or name)
         geoms.append(geom)
         names.append(name)
-        feature_ids.append(feature_id)
+        feature_ids.append(int(props.get("poly_id", feature_id)))
         base_names.append(base)
     if not geoms:
         return None, [], [], [], []
@@ -604,20 +858,20 @@ def _get_index(boundary: str):
     return tree, geoms, names, fids, bases
 
 
-def assign_points(boundary: str, lats: list, lngs: list) -> list[str]:
-    """Assign each point to a polygon name (smallest containing polygon wins)."""
-    tree, geoms, names, _fids, _bases = _get_index(boundary)
+def assign_points(boundary: str, lats: list, lngs: list) -> list[int | None]:
+    """Assign each point to a poly_id (smallest containing polygon wins)."""
+    tree, geoms, _names, fids, _bases = _get_index(boundary)
     if tree is None:
         return []
     out = []
     for lat, lng in zip(lats, lngs):
         if lat is None or lng is None:
-            out.append("")
+            out.append(None)
             continue
         try:
             pt = Point(float(lng), float(lat))
         except (TypeError, ValueError):
-            out.append("")
+            out.append(None)
             continue
         hits = tree.query(pt)
         # STRtree returns bounding-box CANDIDATES — keep only the polygons
@@ -625,11 +879,11 @@ def assign_points(boundary: str, lats: list, lngs: list) -> list[str]:
         # bbox would be assigned to it.
         hits = [i for i in hits if geoms[i].intersects(pt)]
         if len(hits) == 0:
-            out.append("")
+            out.append(None)
             continue
         # smallest containing polygon wins
         best = min(hits, key=lambda i: geoms[i].area)
-        out.append(names[best])
+        out.append(fids[best])
     return out
 
 
@@ -655,6 +909,8 @@ def _metric_expr(metric: dict) -> str:
     return col
 
 
+# Legacy: the text columns of RESDOGS' own `properties` table, still used by
+# the admin's coverage tools. The map and reports use RS_BOUNDARIES.
 _POLY_COLUMN_BY_CLASS = {
     "subdivisions": "poly_id_subdivisions",
     "neighborhoods": "poly_id_subdivisions",
@@ -684,23 +940,10 @@ def poly_columns_ready() -> bool:
     return bool(_poly_ready)
 
 
-def _group_col(boundary: str) -> str:
-    """The column that carries the polygon name for a boundary class.
-
-    Uses the assigned polygon column when the one-time job has run (exact),
-    otherwise falls back to the row's own text field.
-    """
-    fallback = {
-        "subdivisions": "subdivisions",
-        "neighborhoods": "subdivisions",
-        "zipcodes": "zipcodes",
-        "highschools": "highschools",
-        "elementary": "elementary",
-        "middle": "middle",
-    }.get(boundary, "subdivisions")
-    if boundary in _POLY_COLUMN_BY_CLASS and poly_columns_ready():
-        return _POLY_COLUMN_BY_CLASS[boundary]
-    return fallback
+def _group_col(boundary: str) -> str | None:
+    """The shared tables' integer poly_id column for a boundary class
+    (None for Custom Areas, which are assigned by point-in-polygon)."""
+    return RS_BOUNDARIES.get(boundary, (None, None))[1]
 
 
 # ── small in-process cache ───────────────────────────────────────────────────
@@ -750,8 +993,8 @@ def aggregate_by_name(
     boundary: str,
     filters: dict,
     period: str,
-) -> dict[str, dict]:
-    """Per-polygon aggregates (memoized + single-flight).
+) -> dict[int, dict]:
+    """Per-polygon aggregates keyed by poly_id (memoized + single-flight).
 
     Two requests for the same filters wait for ONE Postgres query instead of
     stacking identical heavy scans on the small instance.
@@ -769,7 +1012,22 @@ def aggregate_by_name(
         return out
 
 
-def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> dict[str, dict]:
+def aggregate_by_poly(
+    metric_key: str,
+    boundary: str,
+    filters: dict,
+    period: str,
+) -> dict[int, dict]:
+    """Per-polygon aggregates keyed by poly_id (Real_Stat's map_summary shape)."""
+    if boundary == "areas":
+        stats = aggregate_by_geometry(metric_key, boundary, filters, period)
+    else:
+        stats = aggregate_by_name(metric_key, boundary, filters, period)
+    valid = poly_index(boundary)["valid"]
+    return {pid: {**st, "poly_id": pid} for pid, st in stats.items() if pid in valid}
+
+
+def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> dict[int, dict]:
     metric_key = metric["key"]
     # Rent-to-Sale is not a row-level value: it needs the rent median and the
     # sale median of the SAME polygon. The old app computed
@@ -787,8 +1045,10 @@ def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> 
 
     expr = _metric_expr(metric)
     col = _group_col(boundary)
+    if col is None:
+        return {}
     sql = (
-        f"SELECT {col} AS poly_name, "
+        f"SELECT {col} AS pid, "
         # Sample count = every row in the polygon (same as the original
         # analytics app). Counting only non-null metric values made areas
         # show 218 rows where the reference shows 221.
@@ -797,18 +1057,18 @@ def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> 
         f"avg({expr}) AS avg_v, "
         f"min({expr}) AS min_v, max({expr}) AS max_v, "
         f"sum(coalesce(close_price,0)) AS total_volume "
-        f"FROM properties WHERE {where} "
-        f"AND {col} IS NOT NULL AND {col} <> '' "
+        f"FROM {SOURCE} WHERE {where} "
+        f"AND {col} IS NOT NULL "
         f"GROUP BY 1"
     )
     rows = fd.sql_rows(sql)
-    out: dict[str, dict] = {}
+    out: dict[int, dict] = {}
     for r in rows:
-        name = fd.clean_boundary_name(r.get("poly_name"))
-        if not name:
+        if r.get("pid") is None:
             continue
-        out[name] = {
-            "name": name,
+        pid = int(r["pid"])
+        out[pid] = {
+            "poly_id": pid,
             "count": int(r.get("n") or 0),
             "value": _num(r.get("med")),
             "avg": _num(r.get("avg_v")),
@@ -819,7 +1079,7 @@ def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> 
     return out
 
 
-def _rent_to_sale(boundary: str, filters: dict, period: str) -> dict[str, dict]:
+def _rent_to_sale(boundary: str, filters: dict, period: str) -> dict[int, dict]:
     """(rent median * 12) / sale median per polygon — the old app's formula.
 
     Built from the two cached row-level aggregates instead of a second heavy
@@ -828,14 +1088,14 @@ def _rent_to_sale(boundary: str, filters: dict, period: str) -> dict[str, dict]:
     """
     rent = aggregate_by_name("Est. Rental Price", boundary, filters, period)
     sale = aggregate_by_name("Close Price", boundary, filters, period)
-    out: dict[str, dict] = {}
-    for name, r in rent.items():
-        s = sale.get(name)
+    out: dict[int, dict] = {}
+    for pid, r in rent.items():
+        s = sale.get(pid)
         if not s or not r.get("value") or not s.get("value"):
             continue
         value = (float(r["value"]) * 12.0) / float(s["value"])
-        out[name] = {
-            "name": name,
+        out[pid] = {
+            "poly_id": pid,
             "count": min(int(r.get("count") or 0), int(s.get("count") or 0)),
             "value": value,
             "avg": value,
@@ -863,7 +1123,7 @@ def aggregate_by_geometry(
     boundary: str,
     filters: dict,
     period: str,
-) -> dict[str, dict]:
+) -> dict[int, dict]:
     """Per-polygon aggregates computed by point-in-polygon.
 
     Used for the `areas` (custom) boundary and as the geographic fallback.
@@ -887,7 +1147,7 @@ def aggregate_by_geometry(
     expr = _metric_expr(metric)
 
     sql = (
-        f"SELECT lat, lng, {expr} AS v, close_price FROM properties "
+        f"SELECT lat, lng, {expr} AS v, close_price FROM {SOURCE} "
         f"WHERE {where} AND lat IS NOT NULL AND lng IS NOT NULL "
         f"AND lat <> 0 AND lng <> 0 AND {expr} IS NOT NULL"
     )
@@ -897,18 +1157,18 @@ def aggregate_by_geometry(
 
     lats = [r.get("lat") for r in rows]
     lngs = [r.get("lng") for r in rows]
-    names = assign_points(boundary, lats, lngs)
+    pids = assign_points(boundary, lats, lngs)
 
-    buckets: dict[str, list] = defaultdict(list)
-    volumes: dict[str, float] = defaultdict(float)
-    for r, name in zip(rows, names):
-        if not name:
+    buckets: dict[int, list] = defaultdict(list)
+    volumes: dict[int, float] = defaultdict(float)
+    for r, pid in zip(rows, pids):
+        if pid is None:  # poly_id 0 is a real polygon: test for None only
             continue
         v = _num(r.get("v"))
         if v is None:
             continue
-        buckets[name].append(v)
-        volumes[name] += float(r.get("close_price") or 0)
+        buckets[pid].append(v)
+        volumes[pid] += float(r.get("close_price") or 0)
 
     def median(values: list) -> float:
         s = sorted(values)
@@ -918,16 +1178,16 @@ def aggregate_by_geometry(
         mid = n // 2
         return s[mid] if n % 2 else (s[mid - 1] + s[mid]) / 2.0
 
-    out: dict[str, dict] = {}
-    for name, values in buckets.items():
-        out[name] = {
-            "name": name,
+    out: dict[int, dict] = {}
+    for pid, values in buckets.items():
+        out[pid] = {
+            "poly_id": pid,
             "count": len(values),
             "value": median(values),
             "avg": sum(values) / len(values),
             "min": min(values),
             "max": max(values),
-            "total_volume": volumes.get(name, 0.0),
+            "total_volume": volumes.get(pid, 0.0),
         }
     return out
 
@@ -935,7 +1195,7 @@ def aggregate_by_geometry(
 def area_stats(
     filters: dict,
     period: str,
-    selected_names: list[str] | None = None,
+    selected_ids: list[int] | None = None,
     boundary: str = "subdivisions",
 ) -> dict:
     """The report's row-level stats for a selection (or everything)."""
@@ -944,11 +1204,7 @@ def area_stats(
     if per:
         where += f" AND {per}"
     col = _group_col(boundary)
-    sel = ""
-    if selected_names:
-        sel = " AND " + col + " IN (" + ", ".join(
-            _sql_escape(fd.clean_boundary_name(n)) for n in selected_names
-        ) + ")"
+    sel = _selection_sql(col, selected_ids)
 
     sql = (
         "SELECT "
@@ -970,7 +1226,7 @@ def area_stats(
         "percentile_cont(0.5) WITHIN GROUP (ORDER BY price_per_sqft::numeric) "
         "FILTER (WHERE listing_type = 'rent' AND price_per_sqft > 0) AS median_rent_psf, "
         "count(*) FILTER (WHERE listing_type = 'rent') AS rent_rows "
-        f"FROM properties WHERE {where}{sel}"
+        f"FROM {SOURCE} WHERE {where}{sel}"
     )
     rows = fd.sql_rows(sql)
     r = rows[0] if rows else {}
@@ -996,7 +1252,7 @@ def market_health(
     filters: dict,
     period: str,
     boundary: str,
-    selected_names: list[str] | None = None,
+    selected_ids: list[int] | None = None,
 ) -> dict:
     """Months of inventory, DOM, list-to-sale and volume trend.
 
@@ -1005,11 +1261,7 @@ def market_health(
     """
     where, _ = _filter_sql(filters)
     col = _group_col(boundary)
-    sel = ""
-    if selected_names:
-        sel = " AND " + col + " IN (" + ", ".join(
-            _sql_escape(fd.clean_boundary_name(n)) for n in selected_names
-        ) + ")"
+    sel = _selection_sql(col, selected_ids)
 
     now = int(__import__("time").time() * 1000)
     year = 365 * 86400000
@@ -1026,7 +1278,7 @@ def market_health(
         "  FILTER (WHERE close_date_ts >= " + str(now - year) + ") AS l2s, "
         "avg(coalesce(nullif(cdom, 0), dom)) FILTER (WHERE coalesce(listing_type,'sale') NOT IN ('rent','tax') "
         f"  AND close_date_ts >= {now - year}) AS dom "
-        f"FROM properties WHERE {where}{sel}"
+        f"FROM {SOURCE} WHERE {where}{sel}"
     )
     rows = fd.sql_rows(sql)
     r = rows[0] if rows else {}
@@ -1069,7 +1321,7 @@ def market_health(
 
 
 def time_series(metric_key: str, filters: dict, period: str, boundary: str,
-                selected_names: list[str] | None = None) -> list[dict]:
+                selected_ids: list[int] | None = None) -> list[dict]:
     """The metric over time (for the Time Series card)."""
     metric = METRIC_BY_KEY.get(metric_key)
     if not metric:
@@ -1079,14 +1331,11 @@ def time_series(metric_key: str, filters: dict, period: str, boundary: str,
     if kind:
         where += f" AND {kind}"
     col = _group_col(boundary)
-    if selected_names:
-        where += " AND " + col + " IN (" + ", ".join(
-            _sql_escape(fd.clean_boundary_name(n)) for n in selected_names
-        ) + ")"
+    where += _selection_sql(col, selected_ids)
     expr = _metric_expr(metric)
     sql = (
         f"SELECT close_year AS yr, percentile_cont(0.5) WITHIN GROUP (ORDER BY {expr}) AS med, "
-        f"count(*)::int AS n FROM properties WHERE {where} "
+        f"count(*)::int AS n FROM {SOURCE} WHERE {where} "
         f"AND close_year IS NOT NULL AND close_year > 0 AND {expr} IS NOT NULL "
         f"GROUP BY 1 ORDER BY 1"
     )
@@ -1098,7 +1347,7 @@ def time_series(metric_key: str, filters: dict, period: str, boundary: str,
 
 
 def monthly_by_year(metric_key: str, filters: dict, boundary: str,
-                    selected_names: list[str] | None = None) -> list[dict]:
+                    selected_ids: list[int] | None = None) -> list[dict]:
     """Monthly counts + medians across ALL uploaded years (forecast card).
 
     Deliberately ignores the selected period: the 5-year forecast needs the
@@ -1112,16 +1361,13 @@ def monthly_by_year(metric_key: str, filters: dict, boundary: str,
     if kind:
         where += f" AND {kind}"
     col = _group_col(boundary)
-    if selected_names:
-        where += " AND " + col + " IN (" + ", ".join(
-            _sql_escape(fd.clean_boundary_name(n)) for n in selected_names
-        ) + ")"
+    where += _selection_sql(col, selected_ids)
     expr = _metric_expr(metric)
     sql = (
         "SELECT extract(year from to_timestamp(close_date_ts / 1000.0))::int AS y, "
         "extract(month from to_timestamp(close_date_ts / 1000.0))::int AS m, "
         f"count(*)::int AS n, percentile_cont(0.5) WITHIN GROUP (ORDER BY {expr}) AS med "
-        f"FROM properties WHERE {where} AND close_date_ts > 0 AND {expr} IS NOT NULL "
+        f"FROM {SOURCE} WHERE {where} AND close_date_ts > 0 AND {expr} IS NOT NULL "
         "GROUP BY 1, 2 ORDER BY 1, 2"
     )
     return [
@@ -1195,7 +1441,7 @@ def build_forecast(series: list[dict]) -> dict | None:
 
 
 def year_built_histogram(filters: dict, period: str, boundary: str,
-                         selected_names: list[str] | None = None) -> list[dict]:
+                         selected_ids: list[int] | None = None) -> list[dict]:
     """Year-built buckets (Before 1970 / 1970–1989 / 1990–2009 / 2010+)."""
     where, _ = _filter_sql(filters)
     where += " AND coalesce(listing_type, 'sale') NOT IN ('rent', 'tax')"
@@ -1203,17 +1449,14 @@ def year_built_histogram(filters: dict, period: str, boundary: str,
     if per:
         where += f" AND {per}"
     col = _group_col(boundary)
-    if selected_names:
-        where += " AND " + col + " IN (" + ", ".join(
-            _sql_escape(fd.clean_boundary_name(n)) for n in selected_names
-        ) + ")"
+    where += _selection_sql(col, selected_ids)
     sql = (
         "SELECT "
         "count(*) FILTER (WHERE year_built < 1970)::int AS b1, "
         "count(*) FILTER (WHERE year_built >= 1970 AND year_built < 1990)::int AS b2, "
         "count(*) FILTER (WHERE year_built >= 1990 AND year_built < 2010)::int AS b3, "
         "count(*) FILTER (WHERE year_built >= 2010)::int AS b4 "
-        f"FROM properties WHERE {where} AND year_built IS NOT NULL"
+        f"FROM {SOURCE} WHERE {where} AND year_built IS NOT NULL"
     )
     rows = fd.sql_rows(sql)
     r = rows[0] if rows else {}
@@ -1225,7 +1468,7 @@ def year_built_histogram(filters: dict, period: str, boundary: str,
 def distinct_values(column: str, limit: int = 200) -> list[str]:
     """Distinct values for a filter dropdown (property types, cities, schools)."""
     sql = (
-        f"SELECT {column} AS v, count(*)::int AS n FROM properties "
+        f"SELECT {column} AS v, count(*)::int AS n FROM {SOURCE} "
         f"WHERE upload_session_id IS NULL AND {column} IS NOT NULL AND {column} <> '' "
         f"GROUP BY 1 ORDER BY n DESC LIMIT {int(limit)}"
     )
@@ -1235,8 +1478,42 @@ def distinct_values(column: str, limit: int = 200) -> list[str]:
 def dataset_status() -> dict:
     """Row counts by year + total — for the summary bar."""
     rows = fd.sql_rows(
-        "SELECT dataset_year AS yr, count(*)::int AS n FROM properties "
+        f"SELECT dataset_year AS yr, count(*)::int AS n FROM {SOURCE} "
         "WHERE upload_session_id IS NULL GROUP BY 1 ORDER BY 1"
     )
     by_year = {str(r.get("yr")): int(r.get("n") or 0) for r in rows}
     return {"byYear": by_year, "total": sum(by_year.values())}
+
+
+def data_source_status() -> dict:
+    """The shared data RESDOGS reads (for the admin's Data source panel)."""
+    tables = []
+    for table in ("sales", "rentals"):
+        try:
+            r = fd.sql_rows(
+                f'SELECT count(*)::int AS n, max("Close Date") AS last_close, '
+                f'count(poly_id_subdivisions)::int AS placed FROM {table}',
+                use_cache=False,
+            )[0]
+            tables.append({"table": table, "rows": r["n"], "lastClose": str(r["last_close"] or "")[:10],
+                           "withSubdivision": r["placed"]})
+        except Exception as exc:  # noqa: BLE001
+            tables.append({"table": table, "error": str(exc)[:160]})
+    boundaries = []
+    for key, (layer, col) in RS_BOUNDARIES.items():
+        entry = {"boundary": key, "file": f"{layer}.gpkg", "column": col}
+        try:
+            entry["polygons"] = len(boundary_features(key))
+            entry["version"] = r2_version(f"{layer}.gpkg")
+            st = _r2_state.get(f"{layer}.gpkg") or {}
+            entry["checkedAt"] = int(st.get("checked") or 0)
+        except Exception as exc:  # noqa: BLE001
+            entry["error"] = str(exc)[:160]
+        boundaries.append(entry)
+    return {
+        "pipeline": "houston-realestate/scripts/monthly_update.py",
+        "tables": tables,
+        "boundaries": boundaries,
+        "referenceDate": reference_date().strftime("%Y-%m-%d"),
+        "r2CheckEverySeconds": int(_R2_CHECK_EVERY),
+    }

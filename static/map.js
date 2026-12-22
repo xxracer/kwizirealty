@@ -16,12 +16,11 @@
     boundary: B.defaultBoundary,
     metric: B.defaultMetric,
     period: B.defaultPeriod,
-    metricValues: [],       // [{i,name,label,value,count}]
-    valuesByName: new Map(),
+    metricValues: {},       // {poly_id: {value, count}} — polygons with data
     featureColors: new Map(),
-    features: [],
-    centroids: [],
-    selected: new Set(),    // polygon indexes
+    features: [],           // features[poly_id]
+    centroids: [],          // centroids[poly_id]
+    selected: new Set(),    // poly_ids (Real_Stat's selected_poly_ids)
     multiSelect: false,
     draft: JSON.parse(JSON.stringify(B.defaultFilters)),
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
@@ -155,7 +154,7 @@
       map.addSource('areas', {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
-        promoteId: 'i',
+        promoteId: 'poly_id',
       });
       map.addLayer({
         id: 'areas-fill', type: 'fill', source: 'areas',
@@ -195,14 +194,15 @@
 
   function onHover(e) {
     if (state.tool !== 'select' || !e.features.length) return;
-    const f = e.features[0];
-    const i = f.id != null ? Number(f.id) : Number(f.properties.i);
-    const rec = state.metricValues[i];
-    if (!rec) return;
+    const pid = polyIdOf(e.features[0]);
+    const feat = state.features[pid];
+    if (!feat) return;
+    const props = feat.properties || {};
+    const rec = state.metricValues[pid] || { value: null, count: 0 };
     const metricLabel = (B.metrics.find((m) => m.key === state.metric) || {}).label || state.metric;
-    const approx = state.zipFallback[rec.name] || state.zipFallback[String(rec.name || '').toUpperCase().replace(/\s+/g, ' ').trim()];
+    const approx = state.zipFallback[props.name] || state.zipFallback[String(props.name || '').toUpperCase().replace(/\s+/g, ' ').trim()];
     const html =
-      '<b class="pop-name">' + (rec.label || rec.name || '') + '</b>' +
+      '<b class="pop-name">' + escapeHtml(props.label || props.name || '') + '</b>' +
       (rec.value == null ? '' : '<span class="pop-val">' + metricLabel + ': ' + formatValue(state.metric, rec.value) + '</span><br>') +
       '<span class="pop-meta">' + Number(rec.count || 0).toLocaleString() + ' properties</span>' +
       (approx ? '<br><span class="pop-meta" style="color:#fbbf24">incl. ' + Number(approx).toLocaleString() + ' placed by proximity (approximate)</span>' : '');
@@ -213,8 +213,7 @@
   function onClickPolygon(e) {
     if (document.body.classList.contains('plan-locked')) return;
     if (state.tool !== 'select' || !e.features.length) return;
-    const f = e.features[0];
-    const i = f.id != null ? Number(f.id) : Number(f.properties.i);
+    const i = polyIdOf(e.features[0]);
     if (state.multiSelect) {
       if (state.selected.has(i)) state.selected.delete(i);
       else state.selected.add(i);
@@ -225,14 +224,23 @@
     syncSelection();
   }
 
-  function selectedNames() {
-    const out = [];
-    state.selected.forEach((i) => {
-      const f = state.features[i];
-      const name = f && f.properties && f.properties.name;
-      if (name) out.push(name);
-    });
-    return out;
+  // A rendered feature's poly_id (promoteId puts it on f.id).
+  function polyIdOf(f) {
+    return f.id != null ? Number(f.id) : Number(f.properties.poly_id);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  // What the server receives: poly_ids only, never names.
+  function selectedIds() {
+    return Array.from(state.selected).filter((pid) => state.features[pid]);
+  }
+
+  // Human labels — only for the chat prompt.
+  function selectedLabels() {
+    return selectedIds().map((pid) => state.features[pid].properties.label || '');
   }
 
   function syncSelection() {
@@ -257,16 +265,18 @@
   async function loadBoundary(boundary) {
     showOverlay('Loading Boundary Data...', 'Drawing areas from the published boundary file.');
     const fc = await api('/api/geojson', new URLSearchParams({ boundary }));
-    state.features = (fc.features || []).map((f, i) => ({
-      type: 'Feature',
-      id: i,
-      geometry: f.geometry,
-      properties: { ...f.properties, i },
-    }));
+    // Indexed by the server's poly_id (the .gpkg row index, as in Real_Stat).
+    // Can have holes: a row without geometry has no feature.
+    state.features = [];
+    (fc.features || []).forEach((f, i) => {
+      const pid = f.properties && f.properties.poly_id != null ? Number(f.properties.poly_id) : i;
+      state.features[pid] = { type: 'Feature', id: pid, geometry: f.geometry, properties: { ...f.properties, poly_id: pid } };
+    });
     state.centroids = state.features.map((f) => centroid(f.geometry));
     state.loadedBoundary = boundary;
     if (state.map && state.map.getSource('areas')) {
-      state.map.getSource('areas').setData({ type: 'FeatureCollection', features: state.features });
+      // A null entry makes MapLibre drop the whole collection: real features only.
+      state.map.getSource('areas').setData({ type: 'FeatureCollection', features: state.features.filter(Boolean) });
       fitToAreas();
     }
     hideOverlay();
@@ -290,11 +300,9 @@
     params.set('boundary', state.boundary);
     params.set('metric', state.metric);
     const data = await api('/api/map', params);
-    state.metricValues = data.values || [];
+    state.metricValues = data.values || {};
     state.vmin = data.vmin;
     state.vmax = data.vmax;
-    state.valuesByName = new Map();
-    state.metricValues.forEach((v) => { if (v.name) state.valuesByName.set(v.name, v); });
     paint();
     updateSummary();
     hideOverlay();
@@ -309,8 +317,10 @@
     // expression compiler chokes on expressions that large and the layer
     // stops drawing entirely.
     state.featureColors = new Map();
-    state.metricValues.forEach((v) => {
-      const id = Number(v.i);
+    // Every feature gets a state, so polygons that lost their data on this
+    // recolour are cleared too.
+    state.features.forEach((_, id) => {
+      const v = state.metricValues[id] || {};
       const has = v.value !== null && v.value !== undefined;
       const color = has ? colorFor(v.value, stops, '#2c7be5') : 'rgba(0,0,0,0)';
       if (has) painted++;
@@ -370,7 +380,7 @@
       .concat(state.applied.middle || [])
       .concat(state.applied.highschools || []);
     $('#sum-schools').textContent = schools.length ? `${schools.length} active` : 'None';
-    const count = state.metricValues.reduce((acc, v) => acc + (v.count || 0), 0);
+    const count = Object.values(state.metricValues).reduce((acc, v) => acc + (v.count || 0), 0);
     $('#sum-props').textContent = count.toLocaleString();
     $('#sum-selected').textContent = String(state.selected.size);
     // Scale bar
@@ -544,7 +554,7 @@
     const params = filterQuery();
     params.set('boundary', state.boundary);
     params.set('metric', state.metric);
-    params.set('selected', selectedNames().join('|'));
+    params.set('selected', selectedIds().join('|'));
     const data = await api('/api/report', params);
     renderQuickStats(data.stats);
     renderMarketHealth(data.marketHealth);
@@ -713,23 +723,22 @@
     if (!areas || !areas.length) { host.innerHTML = '<div class="empty-state">No areas with data for this selection.</div>'; return; }
     const max = Math.max(...areas.map((a) => a.value || 0)) || 1;
     host.innerHTML = '<div class="bar-chart">' + areas.map((a) => `
-      <div class="bar-row clickable" data-area="${String(a.name || '').replace(/"/g, '&quot;')}" title="${a.label}: ${formatValue(state.metric, a.value)} · ${Number(a.count || 0).toLocaleString()} properties — click to select it on the map">
-        <span class="bar-name" title="${a.label}">${a.label}</span>
+      <div class="bar-row clickable" data-pid="${Number(a.poly_id)}" title="${escapeHtml(a.label)}: ${formatValue(state.metric, a.value)} · ${Number(a.count || 0).toLocaleString()} properties — click to select it on the map">
+        <span class="bar-name" title="${escapeHtml(a.label)}">${escapeHtml(a.label)}</span>
         <span class="bar-val">${formatValue(state.metric, a.value)}</span>
         <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, ((a.value || 0) / max) * 100)}%;background:#2c7be5"></div></div>
       </div>`).join('') + '</div>';
     // Interactive: clicking a bar selects that area on the map (same as
     // clicking its polygon), so the report follows the selection.
-    host.querySelectorAll('[data-area]').forEach((row) => {
+    host.querySelectorAll('[data-pid]').forEach((row) => {
       row.addEventListener('click', () => {
-        const name = row.dataset.area;
-        const hit = state.metricValues.find((v) => v.name === name || v.label === name);
-        if (!hit) return;
+        const pid = Number(row.dataset.pid);
+        if (!state.features[pid]) return;
         if (state.multiSelect) {
-          if (state.selected.has(hit.i)) state.selected.delete(hit.i);
-          else state.selected.add(hit.i);
+          if (state.selected.has(pid)) state.selected.delete(pid);
+          else state.selected.add(pid);
         } else {
-          state.selected = new Set([hit.i]);
+          state.selected = new Set([pid]);
         }
         syncSelection();
         if (state.reportOpen) renderReport();
@@ -1118,11 +1127,11 @@
       if (!term) { host.innerHTML = ''; return; }
       const data = await api('/api/search', new URLSearchParams({ q: term, boundary: state.boundary }));
       host.innerHTML = (data.results || []).slice(0, 12).map((r) =>
-        `<button class="reset-btn" style="justify-content:flex-start" data-hit="${r.name}">${r.label}</button>`
+        `<button class="reset-btn" style="justify-content:flex-start" data-pid="${Number(r.poly_id)}">${escapeHtml(r.label)}</button>`
       ).join('') || '<div class="empty-state">No areas match.</div>';
-      $$('#search-results [data-hit]').forEach((b) => b.addEventListener('click', () => {
-        const idx = state.features.findIndex((f) => f.properties.name === b.dataset.hit);
-        if (idx >= 0) {
+      $$('#search-results [data-pid]').forEach((b) => b.addEventListener('click', () => {
+        const idx = Number(b.dataset.pid);
+        if (state.features[idx]) {
           state.selected.clear(); state.selected.add(idx);
           const c = state.centroids[idx];
           if (c) state.map.flyTo({ center: c, zoom: 13 });
@@ -1354,7 +1363,7 @@
       metricLabel,
       period: state.period,
       periodLabel,
-      selectedNames: selectedNames(),
+      selectedNames: selectedLabels(),
       filters: state.applied,
       stats: { count },
     };
@@ -1391,11 +1400,7 @@
         });
         await refreshAll();
       } else if (a.type === 'select_areas') {
-        const wanted = new Set((a.names || []).map((n) => String(n).toUpperCase()));
-        const idx = [];
-        state.features.forEach((f, i) => {
-          if (wanted.has(String((f.properties && f.properties.name) || '').toUpperCase())) idx.push(i);
-        });
+        const idx = (a.poly_ids || []).map(Number).filter((pid) => state.features[pid]);
         if (idx.length) {
           window.__rd.select(idx);
           const c = state.centroids[idx[0]];

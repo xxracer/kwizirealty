@@ -172,59 +172,71 @@ def _gemini(contents: list, tools: bool = True) -> dict:
 _CONTEXT = {"value": {}}
 
 
-def _match_areas(boundary: str, terms: list[str], limit: int = 8) -> list[str]:
+def _match_areas(boundary: str, terms: list[str], limit: int = 8) -> list[int]:
+    """poly_ids whose key or label matches one of the model's area terms."""
     try:
-        features = engine.boundary_features(boundary)
+        pidx = engine.poly_index(boundary)
     except Exception:  # noqa: BLE001
         return []
-    names = []
-    seen = set()
-    for f in features:
-        props = f.get("properties") or {}
-        raw = props.get("name")
-        if raw in (None, ""):
-            for key in ("NAME", "Name", "Zip_Code", "Subdivision"):
-                if props.get(key) not in (None, ""):
-                    raw = props[key]
-                    break
-        name = fd.clean_boundary_name(raw)
-        if name and name not in seen:
-            seen.add(name)
-            names.append(name)
-
-    out = []
+    candidates = [
+        (pid, key, label.upper())
+        for pid, (key, label) in enumerate(zip(pidx["keys"], pidx["labels"]))
+        if key
+    ]
+    out: list[int] = []
     for term in terms:
         t = fd.clean_boundary_name(term)
+        t_plain = " ".join(str(term or "").upper().split())
         if not t:
             continue
-        for name in names:
-            if t in name or name in t:
-                if name not in out:
-                    out.append(name)
+        # An exact name wins outright; fuzzy containment is the fallback
+        # (otherwise "Woodlands Creekside Park W" also picks "Woodland").
+        exact = [pid for pid, key, label in candidates if t == key or t_plain == label]
+        if exact:
+            for pid in exact:
+                if pid not in out:
+                    out.append(pid)
+            if len(out) >= limit:
+                return out[:limit]
+            continue
+        for pid, key, label in candidates:
+            if t in key or key in t or (t_plain and (t_plain in label or label in t_plain)):
+                if pid not in out:
+                    out.append(pid)
                 if len(out) >= limit:
                     return out
     return out
 
 
+def _area_rows(boundary: str, metric: str, filters: dict, period: str,
+               poly_ids: list[int]) -> list[dict]:
+    values = engine.aggregate_by_poly(metric, boundary, filters, period)
+    labels = engine.poly_index(boundary)["labels"]
+    return [
+        {"poly_id": pid, "label": labels[pid],
+         "value": (values.get(pid) or {}).get("value"),
+         "count": (values.get(pid) or {}).get("count", 0)}
+        for pid in poly_ids
+    ]
+
+
 def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
-    boundary = context.get("boundary") or "subdivisions"
-    metric = context.get("metric") or "Close Price"
+    # The context comes from the browser: keep only known keys.
+    boundary = context.get("boundary")
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else "subdivisions"
+    metric = context.get("metric")
+    metric = metric if metric in METRIC_BY_KEY else "Close Price"
     period = context.get("period") or "r5y"
     filters = context.get("filters") or {}
+    if not isinstance(filters, dict):
+        filters = {}
 
     if name == "select_map_areas":
-        terms = args.get("areas") or []
-        matched = _match_areas(boundary, terms)
-        stats = engine.area_stats(filters, period, matched or None, boundary) if matched else {}
-        values = engine.aggregate_by_name(metric, boundary, filters, period) if matched else {}
-        per = [
-            {"name": m, "label": fd.expand_boundary_name(m),
-             "value": (values.get(m) or {}).get("value"),
-             "count": (values.get(m) or {}).get("count", 0)}
-            for m in matched
-        ]
-        result = {"matched": matched, "stats": stats, "areas": per}
-        action = {"type": "select_areas", "names": matched,
+        matched = _match_areas(boundary, args.get("areas") or [])
+        stats = engine.area_stats(filters, period, matched, boundary) if matched else {}
+        per = _area_rows(boundary, metric, filters, period, matched) if matched else []
+        result = {"matched": [a["label"] for a in per], "stats": stats, "areas": per}
+        action = {"type": "select_areas", "poly_ids": matched,
                   "report": bool(args.get("generate_report"))}
         return result, action
 
@@ -259,13 +271,14 @@ def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
 
     if name == "get_area_stats":
         matched = _match_areas(boundary, args.get("areas") or [])
-        stats = engine.area_stats(filters, period, matched or None, boundary)
-        values = engine.aggregate_by_name(metric, boundary, filters, period)
+        if not matched:
+            # Never hand the model city-wide numbers as if they were the area's.
+            return {"matched": [], "error": "no area matches those names"}, None
+        per = _area_rows(boundary, metric, filters, period, matched)
         return {
-            "matched": matched,
-            "stats": stats,
-            "areas": [{"name": m, "value": (values.get(m) or {}).get("value"),
-                       "count": (values.get(m) or {}).get("count", 0)} for m in matched],
+            "matched": [a["label"] for a in per],
+            "stats": engine.area_stats(filters, period, matched, boundary),
+            "areas": per,
         }, None
 
     if name == "ask_interactive_question":

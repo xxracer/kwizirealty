@@ -110,6 +110,9 @@ def _connection():
                 con = duckdb.connect(conn_str, config=cfg)
             else:
                 raise
+        import readonly
+
+        con = readonly.wrap_connection(con)
         _local.con = con
     return con
 
