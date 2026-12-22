@@ -39,6 +39,75 @@ _CACHE: dict[str, tuple[float, list]] = {}
 _CACHE_TTL = 120.0
 _CACHE_MAX = 48
 
+# ── data version marker ──────────────────────────────────────────────────────
+# monthly_update.py writes a one-row `data_version` table as the last step of
+# every run. Reading that row is nearly free, so we check it at most once per
+# VERSION_CHECK_EVERY seconds (only while requests arrive) and, when it
+# changes, drop every cached result at once. While the marker is readable,
+# caches can live for LONG_TTL; without it we fall back to the short TTLs.
+VERSION_CHECK_EVERY = 60.0
+LONG_TTL = 12 * 3600.0          # safety cap even when the marker is present
+_version = {"value": None, "checked": 0.0, "ok": False}
+_version_lock = threading.Lock()
+_on_change: list = []
+
+
+def on_data_version_change(callback) -> None:
+    """Register a function to call (no args) when the data version changes."""
+    _on_change.append(callback)
+
+
+def data_version() -> str | None:
+    """The shared data's current version (None if the marker isn't readable)."""
+    now = time.time()
+    if now - _version["checked"] < VERSION_CHECK_EVERY:
+        return _version["value"]
+    # One thread checks; the others keep using the last known version.
+    if not _version_lock.acquire(blocking=False):
+        return _version["value"]
+    try:
+        if now - _version["checked"] < VERSION_CHECK_EVERY:
+            return _version["value"]
+        try:
+            row = _connection().execute(
+                "SELECT version FROM data_version ORDER BY updated_at DESC LIMIT 1"
+            ).fetchone()
+            new = str(row[0]) if row and row[0] else None
+            # An empty table means a write is in progress: keep the old value.
+            if new is None and _version["ok"]:
+                new = _version["value"]
+            ok = new is not None
+        except Exception:  # noqa: BLE001 - table missing / DB unreachable
+            new, ok = _version["value"], False
+        old = _version["value"]
+        _version.update(value=new, checked=now, ok=ok)
+        if new is not None and old is not None and new != old:
+            print(f"[md_data] data version {old} -> {new}: dropping caches")
+            _CACHE.clear()
+            for cb in list(_on_change):
+                try:
+                    cb()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[md_data] cache reset callback failed: {exc}")
+        return new
+    finally:
+        _version_lock.release()
+
+
+def cache_ttl(short: float) -> float:
+    """LONG_TTL while the version marker is readable, otherwise `short`."""
+    data_version()
+    return LONG_TTL if _version["ok"] else short
+
+
+def version_status() -> dict:
+    return {
+        "dataVersion": _version["value"],
+        "markerReadable": _version["ok"],
+        "checkedAt": int(_version["checked"]),
+        "checkEverySeconds": int(VERSION_CHECK_EVERY),
+    }
+
 
 def _env(name: str, default: str | None = None) -> str:
     if name in _env_cache:
@@ -145,8 +214,9 @@ def sql_rows(sql: str, use_cache: bool = True) -> list[dict]:
     sql = " ".join(sql.split())
     now = time.time()
     if use_cache:
+        ttl = cache_ttl(_CACHE_TTL)
         hit = _CACHE.get(sql)
-        if hit and (now - hit[0]) < _CACHE_TTL:
+        if hit and (now - hit[0]) < ttl:
             return hit[1]
     con = _connection()
     cur = con.execute(sql)

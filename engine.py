@@ -28,6 +28,7 @@ from shapely.geometry import Point, shape
 from shapely.strtree import STRtree
 
 import firebase_data as fd
+import md_data
 from metrics import (
     DEFAULT_FILTERS,
     METRIC_BY_KEY,
@@ -241,7 +242,8 @@ def reference_date():
     from datetime import datetime as _dt
 
     now = time.time()
-    if _ref_date["value"] is not None and now - _ref_date["at"] < _REF_DATE_TTL:
+    ttl = md_data.cache_ttl(_REF_DATE_TTL)   # long while the version marker works
+    if _ref_date["value"] is not None and now - _ref_date["at"] < ttl:
         return _ref_date["value"]
     try:
         rows = fd.sql_rows(
@@ -974,11 +976,23 @@ def _cache_key(*parts) -> str:
 
 
 def _cache_get(key: str):
+    ttl = md_data.cache_ttl(CACHE_TTL)   # may drop all caches if the data changed
     with _cache_lock:
         hit = _agg_cache.get(key)
-        if hit and (time.time() - hit[0]) < CACHE_TTL:
+        if hit and (time.time() - hit[0]) < ttl:
             return hit[1]
         return None
+
+
+def _reset_data_caches():
+    """New data version published by monthly_update.py: forget everything
+    computed from the old tables (aggregates and the rolling-window anchor)."""
+    with _cache_lock:
+        _agg_cache.clear()
+    _ref_date["at"] = 0.0
+
+
+md_data.on_data_version_change(_reset_data_caches)
 
 
 def _cache_put(key: str, value):
@@ -1531,4 +1545,5 @@ def data_source_status() -> dict:
         "boundaries": boundaries,
         "referenceDate": reference_date().strftime("%Y-%m-%d"),
         "r2CheckEverySeconds": int(_R2_CHECK_EVERY),
+        **md_data.version_status(),
     }

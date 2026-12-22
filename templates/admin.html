@@ -390,6 +390,10 @@
             folder and run it; the map picks up new boundary files automatically within
             <span id="ds-check">10</span> minutes.
           </p>
+          <p class="muted" style="font-size:.8rem;margin:0 0 .75rem">
+            Data version: <strong id="ds-version">—</strong>
+            <span id="ds-version-note"></span>
+          </p>
           <table class="tbl"><thead><tr><th>Table</th><th>Rows</th><th>Last close date</th><th>With subdivision</th></tr></thead>
             <tbody id="ds-tables"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody></table>
           <table class="tbl" style="margin-top:.75rem"><thead><tr><th>Boundary</th><th>File on R2</th><th>Polygons</th><th>Version</th></tr></thead>
@@ -1130,6 +1134,10 @@
     try {
       const d = await api('/api/admin/data-source');
       $('ds-check').textContent = String(Math.round((d.r2CheckEverySeconds || 600) / 60));
+      $('ds-version').textContent = d.dataVersion || 'no marker yet';
+      $('ds-version-note').textContent = d.markerReadable
+        ? `(new data shows up within ${Math.round((d.checkEverySeconds || 60) / 60)} min of a pipeline run)`
+        : '(falling back to refreshing every few minutes; the next monthly_update.py run publishes the marker)';
       $('ds-tables').innerHTML = (d.tables || []).map((t) => t.error
         ? `<tr><td>${esc(t.table)}</td><td colspan="3" class="muted">${esc(t.error)}</td></tr>`
         : `<tr><td>${esc(t.table)}</td><td>${fmt(t.rows)}</td><td>${esc(t.lastClose)}</td><td>${fmt(t.withSubdivision)}</td></tr>`).join('');
