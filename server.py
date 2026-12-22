@@ -491,6 +491,11 @@ def api_diag():
         import engine as _engine
 
         out["subdivisions_features"] = len(_engine.boundary_features("subdivisions"))
+        out["boundary_cache_dir"] = _engine.GEOM_CACHE_DIR
+        out["boundaries"] = {}
+        for _b in _engine.RS_BOUNDARIES:
+            _n = len(_engine.boundary_features(_b))
+            out["boundaries"][_b] = _n if _n else (_engine._boundary_errors.get(_b) or "0 features")
     except Exception as exc:  # noqa: BLE001
         out["boundary_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
     return JSONResponse(out)

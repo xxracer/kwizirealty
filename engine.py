@@ -418,7 +418,10 @@ def boundary_features(boundary: str) -> list[dict]:
 
     features: list[dict] = []
     if rs:
-        features = _features_from_rs(boundary, path) if path else []
+        if path:
+            features = _features_from_rs(boundary, path)
+        else:
+            _note_boundary_error(boundary, _r2_errors.get(f"{layer}.gpkg") or f"{layer}.gpkg unavailable")
     else:
         try:
             fc = fd.fetch_boundary_geojson(boundary)
@@ -488,13 +491,19 @@ def boundary_features(boundary: str) -> list[dict]:
     features = valid
 
     with _geom_lock:
-        _geom_cache[boundary] = features
+        # Never remember a failed load: an empty list cached here kept the map
+        # blank for the instance's whole life after one bad download.
+        if features or not rs:
+            _geom_cache[boundary] = features
+    if rs and features:
+        _boundary_errors.pop(boundary, None)
     return features
 
 
 _R2_CHECK_EVERY = 600.0          # seconds between freshness checks per file
 _r2_state: dict[str, dict] = {}   # file name -> {"etag": str, "checked": float}
 _r2_lock = threading.Lock()
+_r2_errors: dict[str, str] = {}   # file name -> last check/download error
 
 
 def _r2_etag(fname: str) -> str | None:
@@ -534,6 +543,7 @@ def ensure_r2_file(fname: str) -> str | None:
             etag = _r2_etag(fname)
         except Exception as exc:  # noqa: BLE001 - offline: keep the local copy
             print(f"[engine] R2 check for {fname} failed: {exc}")
+            _r2_errors[fname] = f"R2 check failed: {type(exc).__name__}: {exc}"[:300]
             etag = None
         if not os.path.exists(local) or (etag and etag != stored):
             try:
@@ -546,6 +556,7 @@ def ensure_r2_file(fname: str) -> str | None:
                 print(f"[engine] downloaded {fname} ({etag})")
             except Exception as exc:  # noqa: BLE001
                 print(f"[engine] R2 download of {fname} failed: {exc}")
+                _r2_errors[fname] = f"R2 download failed: {type(exc).__name__}: {exc}"[:300]
                 if not os.path.exists(local):
                     return None
         _r2_state[fname] = {"etag": etag or stored, "checked": now}
@@ -569,6 +580,58 @@ def _rs_name_col(columns: list[str], boundary: str) -> str | None:
     return columns[0] if columns else None
 
 
+_boundary_errors: dict[str, str] = {}   # boundary -> last load error (for /api/diag)
+
+
+def _note_boundary_error(boundary: str, msg: str) -> None:
+    print(f"[engine] {boundary}: {msg}")
+    _boundary_errors[boundary] = msg[:300]
+
+
+def _read_gpkg(path: str):
+    """Read a GeoPackage's first feature table with the standard library.
+
+    A GeoPackage is a SQLite database, so no GDAL/pyogrio is needed (that
+    native library is the piece most likely to break on serverless hosts).
+    Returns (crs, columns, {column: values}, [wkb or None]) in fid order —
+    the order GDAL/geopandas read, so row index == Real_Stat's poly_id.
+    """
+    import sqlite3
+
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        table, gcol, srs_id = con.execute(
+            "SELECT c.table_name, g.column_name, g.srs_id FROM gpkg_contents c "
+            "JOIN gpkg_geometry_columns g ON g.table_name = c.table_name "
+            "WHERE c.data_type = 'features' ORDER BY c.rowid LIMIT 1"
+        ).fetchone()
+        org = con.execute(
+            "SELECT organization, organization_coordsys_id FROM gpkg_spatial_ref_sys "
+            "WHERE srs_id = ?", (srs_id,)
+        ).fetchone()
+        crs = f"{org[0]}:{org[1]}" if org else f"EPSG:{srs_id}"
+        info = con.execute(f'PRAGMA table_info("{table}")').fetchall()
+        pk = next((r[1] for r in info if r[5]), None)
+        columns = [r[1] for r in info if r[1] != gcol and r[1] != pk]
+        cols_sql = ", ".join(f'"{c}"' for c in [gcol] + columns)
+        order = f' ORDER BY "{pk}"' if pk else " ORDER BY rowid"
+        rows = con.execute(f'SELECT {cols_sql} FROM "{table}"{order}').fetchall()
+    finally:
+        con.close()
+
+    env_size = {0: 0, 1: 32, 2: 48, 3: 48, 4: 64}
+    geometry = []
+    for row in rows:
+        blob = row[0]
+        if not blob or blob[:2] != b"GP" or (blob[3] >> 4) & 1:   # missing / empty
+            geometry.append(None)
+            continue
+        flags = blob[3]
+        geometry.append(bytes(blob[8 + env_size.get((flags >> 1) & 7, 0):]))
+    by_name = {c: [r[i + 1] for r in rows] for i, c in enumerate(columns)}
+    return crs, columns, by_name, geometry
+
+
 def _features_from_rs(boundary: str, path: str) -> list[dict]:
     """Real_Stat's GeoPackage as features, poly_id = .gpkg row index.
 
@@ -576,22 +639,19 @@ def _features_from_rs(boundary: str, path: str) -> list[dict]:
     preserve_topology). A row without usable geometry is skipped, but every
     other row keeps its own index, so the ids always match the tables.
     """
+    import shapely
     try:
-        import pyogrio
-        import shapely
-        # geopandas is NOT needed: the low-level reader returns the WKB
-        # geometry column plus one array per attribute column.
-        meta, _index, geometry, fields = pyogrio.raw.read(path, layer=0)
+        crs, columns, by_name, geometry = _read_gpkg(path)
     except Exception as exc:  # noqa: BLE001
-        print(f"[engine] cannot read {path}: {exc}")
+        _note_boundary_error(boundary, f"cannot read {os.path.basename(path)}: {exc}")
         return []
     # Real_Stat's load_boundary() reprojects to EPSG:4326; do the same.
     # subdivisions.gpkg is stored in Web Mercator (EPSG:3857), whose inverse
     # is closed-form — no pyproj needed.
-    crs = str(meta.get("crs") or "EPSG:4326").upper()
+    crs = str(crs or "EPSG:4326").upper()
     mercator = any(code in crs for code in ("3857", "900913", "102100", "102113"))
     if not mercator and "4326" not in crs and "CRS84" not in crs:
-        print(f"[engine] ERROR {path}: unsupported CRS {crs}; expected EPSG:4326 or 3857")
+        _note_boundary_error(boundary, f"unsupported CRS {crs}; expected EPSG:4326 or 3857")
         return []
 
     def _to_wgs84(xy):
@@ -601,8 +661,6 @@ def _features_from_rs(boundary: str, path: str) -> list[dict]:
         lat = np.degrees(2.0 * np.arctan(np.exp(xy[:, 1] / r)) - np.pi / 2.0)
         return np.column_stack([lon, lat])
 
-    columns = list(meta.get("fields") if meta.get("fields") is not None else [])
-    by_name = {name: fields[i] for i, name in enumerate(columns)}
     name_col = _rs_name_col(columns, boundary)
 
     def _val(col, i):
