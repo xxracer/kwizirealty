@@ -225,24 +225,39 @@ def _filter_sql(f: dict) -> tuple[str, list]:
     return " AND ".join(parts), []
 
 
-_ref_date = {"value": None}
+_ref_date = {"value": None, "at": 0.0}
+_REF_DATE_TTL = 300.0       # same lifetime as the aggregate cache
+_REF_DATE_RETRY = 30.0      # after a failed lookup, try again this soon
 
 
 def reference_date():
     """The dataset's last close date — the anchor the original app used for
-    its rolling windows, so its "5 years" and ours select the same rows."""
+    its rolling windows, so its "5 years" and ours select the same rows.
+
+    Re-read every _REF_DATE_TTL seconds: monthly_update.py adds a new month
+    to the shared tables without telling this process, and a date cached
+    forever kept "Last 12 months" ending on the previous month.
+    """
     from datetime import datetime as _dt
 
-    if _ref_date["value"] is None:
-        try:
-            rows = fd.sql_rows(
-                f"SELECT max(NULLIF(close_date,'')) AS mx FROM {SOURCE} "
-                "WHERE upload_session_id IS NULL"
-            )
-            raw = (rows[0] or {}).get("mx") if rows else None
-            _ref_date["value"] = _dt.strptime(str(raw)[:10], "%Y-%m-%d")
-        except Exception:  # noqa: BLE001
+    now = time.time()
+    if _ref_date["value"] is not None and now - _ref_date["at"] < _REF_DATE_TTL:
+        return _ref_date["value"]
+    try:
+        rows = fd.sql_rows(
+            f"SELECT max(NULLIF(close_date,'')) AS mx FROM {SOURCE} "
+            "WHERE upload_session_id IS NULL",
+            use_cache=False,
+        )
+        raw = (rows[0] or {}).get("mx") if rows else None
+        _ref_date["value"] = _dt.strptime(str(raw)[:10], "%Y-%m-%d")
+        _ref_date["at"] = now
+    except Exception as exc:  # noqa: BLE001
+        print(f"[engine] reference date lookup failed: {exc}")
+        if _ref_date["value"] is None:
             _ref_date["value"] = _dt.now()
+        # Keep the last good date, but retry soon instead of in 5 minutes.
+        _ref_date["at"] = now - _REF_DATE_TTL + _REF_DATE_RETRY
     return _ref_date["value"]
 
 
