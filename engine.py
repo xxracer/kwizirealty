@@ -1111,6 +1111,7 @@ def _reset_data_caches():
     _ref_date["at"] = 0.0
     _listings_cache.clear()
     _forecast_cache.clear()
+    _comparison_cache.clear()
 
 
 md_data.on_data_version_change(_reset_data_caches)
@@ -1739,11 +1740,12 @@ def _rs_build_forecast_with_slope(ts):
     fc["yhat"] = fc["yhat"] * scale
     fc["yhat_lower"] = fc["yhat_lower"] * scale
     fc["yhat_upper"] = fc["yhat_upper"] * scale
+    fc["trend"] = fc["trend"] * scale   # Prophet's trend component (no seasonality)
     last_hist = x["period"].max()
-    out = fc[["ds", "yhat", "yhat_lower", "yhat_upper"]].rename(
+    out = fc[["ds", "yhat", "yhat_lower", "yhat_upper", "trend"]].rename(
         columns={"ds": "period", "yhat_lower": "yhat_lo", "yhat_upper": "yhat_hi"})
     out["is_forecast"] = out["period"] > last_hist
-    for c in ["yhat", "yhat_lo", "yhat_hi"]:
+    for c in ["yhat", "yhat_lo", "yhat_hi", "trend"]:
         out[c] = out[c].clip(lower=0)
 
     hist_fc = fc[fc["ds"].isin(x["period"])].copy()
@@ -1820,8 +1822,8 @@ def prophet_forecast(metric: str, filters: dict, period: str, boundary: str,
         else:
             def _rows(df):
                 return [{"period": p.strftime("%Y-%m-%d"), "yhat": round(float(a), 6),
-                         "lo": round(float(b), 6), "hi": round(float(c), 6)}
-                        for p, a, b, c in zip(df["period"], df["yhat"], df["yhat_lo"], df["yhat_hi"])]
+                         "lo": round(float(b), 6), "hi": round(float(c), 6), "trend": round(float(t), 6)}
+                        for p, a, b, c, t in zip(df["period"], df["yhat"], df["yhat_lo"], df["yhat_hi"], df["trend"])]
             result = {
                 "status": "ok",
                 "metric": metric,
@@ -1834,6 +1836,93 @@ def prophet_forecast(metric: str, filters: dict, period: str, boundary: str,
     if len(_forecast_cache) > 64:
         _forecast_cache.clear()
     _forecast_cache[key] = (time.time(), result)
+    return result
+
+
+# ── Forecast Comparison — Real_Stat's per-area comparison table ──────────────
+# Real_Stat reads each selected polygon's Prophet summary from forecast_cache
+# (written by monthly_update.py --only-forecast-cache: full history, no
+# filters) and fits Prophet on demand for polygons missing from it (over the
+# report's Time Period, with the filters). Same here; names as in Real_Stat.
+RS_BND_NAMES = {"subdivisions": "Subdivisions", "zipcodes": "Zip Codes", "neighborhoods": "Neighborhoods",
+                "highschools": "High Schools", "elementary": "Elementary Schools", "middle": "Middle Schools"}
+RS_FORECAST_METRIC_NAMES = {
+    "Close Price": "Sales Price", "Est. Rental Price": "Rental Price",
+    "Price per Sqft": "Median Sale Price per sq.ft.", "Rental Price per Sqft": "Median Rental Price per sq.ft.",
+    "Days on Market": "Sale Days On Market", "Rental Days On Market": "Rent Days On Market",
+    "Rent-to-Sale Ratio": "Median Rent-to-Sale Ratio",
+}
+COMPARISON_ON_DEMAND_MAX = 20     # fits per request for polygons missing from the cache
+_comparison_cache: dict[str, tuple[float, dict]] = {}
+
+
+def forecast_comparison(metric: str, filters: dict, period: str, boundary: str,
+                        selected_ids: list[int] | None = None) -> dict:
+    """{"status": "ok", "rows": [[poly_id, annual_pct, annual_delta, r2, baseline, forecast_3yr, source]], ...}.
+
+    selected_ids None = every area of the boundary (cache only; Real_Stat
+    always has a selection).
+    """
+    if metric not in RS_FORECAST_METRIC_NAMES or boundary not in RS_BND_NAMES:
+        return {"status": "unavailable", "message": "Forecast comparison not available for this metric."}
+    if selected_ids is not None and not selected_ids:
+        return {"status": "nodata", "message": "No areas selected."}
+    key = _cache_key("cmp", metric, filters, period, boundary,
+                     sorted(selected_ids) if selected_ids is not None else None)
+    ttl = md_data.cache_ttl(CACHE_TTL)
+    hit = _comparison_cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+
+    where = (f"bnd = {_sql_escape(RS_BND_NAMES[boundary])} "
+             f"AND metric = {_sql_escape(RS_FORECAST_METRIC_NAMES[metric])}")
+    if selected_ids is not None:
+        where += " AND poly_id IN (" + ",".join(str(int(p)) for p in selected_ids) + ")"
+    try:
+        cached = fd.sql_rows(
+            "SELECT poly_id, annual_pct, annual_delta, r2, baseline, forecast_3yr, computed_at "
+            f"FROM forecast_cache WHERE {where}"
+        )
+    except Exception as exc:  # noqa: BLE001 - table missing: everything on demand
+        print(f"[engine] forecast_cache unavailable: {exc}")
+        cached = []
+    def _r(v):     # 6 significant digits: plenty for the table, much smaller payload
+        return float(f"{float(v):.6g}")
+
+    rows = [[int(r["poly_id"]), _r(r["annual_pct"]), _r(r["annual_delta"]), _r(r["r2"]),
+             _r(r["baseline"]), _r(r["forecast_3yr"]), "cache"] for r in cached]
+    computed_at = max((str(r.get("computed_at") or "")[:10] for r in cached), default="") or None
+
+    skipped = 0
+    if selected_ids is not None:
+        have = {r[0] for r in rows}
+        missing = [int(p) for p in selected_ids if int(p) not in have]
+        # On-demand fits use the report's Time Period, which must be 1 year or
+        # longer (the same rule as the Forecast card).
+        todo = [] if period in SHORT_FORECAST_PERIODS else missing[:COMPARISON_ON_DEMAND_MAX]
+        skipped = len(missing) - len(todo)
+        for pid in todo:
+            try:
+                ts = _rs_series(metric, filters, period, boundary, [pid])
+                if ts.empty:
+                    continue
+                _fc, slope = _rs_build_forecast_with_slope(ts[["period", "value", "n"]].copy())
+            except Exception as exc:  # noqa: BLE001
+                print(f"[engine] comparison fit for {pid} failed: {exc}")
+                continue
+            if slope is None:
+                continue
+            rows.append([pid, _r(slope["annual_pct"]), _r(slope["annual_delta"]), _r(slope["r2"]),
+                         _r(slope["baseline"]), _r(slope["forecast_3yr"]), "live"])
+    if not rows:
+        result = {"status": "nodata",
+                  "message": "Not enough historical data to build forecasts for the selected areas."}
+    else:
+        result = {"status": "ok", "metric": metric, "rows": rows, "computedAt": computed_at,
+                  "skipped": skipped, "allAreas": selected_ids is None}
+    if len(_comparison_cache) > 64:
+        _comparison_cache.clear()
+    _comparison_cache[key] = (time.time(), result)
     return result
 
 

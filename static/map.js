@@ -572,11 +572,10 @@
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
     const data = await api('/api/report', params);
-    renderQuickStats(data.stats);
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats);
     renderTimeSeries(data.timeSeries);
-    renderTopAreas(data.topAreas);
+    loadForecastComparison();
     renderYearBuilt(data.yearBuilt);
     renderForecast(data.forecast, data.monthly);
     loadProphetForecast();
@@ -587,6 +586,7 @@
     // Every card gets its "pin to the map" button, and any window already on
     // the map picks up the fresh numbers from this report.
     syncPinButtons();
+    syncCardTools();
     refreshMapWindows();
   }
 
@@ -597,19 +597,6 @@
     const lab = $('#metric-label');
     if (lab) lab.textContent = (B.metrics.find((m) => m.key === key) || {}).label || key;
     refreshAll();
-  }
-
-  function renderQuickStats(s) {
-    const tiles = [
-      { k: 'Properties', v: compact(s.count), c: '#fff', metric: null, hint: 'Rows in this selection' },
-      { k: 'Avg Price', v: money(s.avgSale), c: '#2c7be5', metric: 'Close Price', hint: 'Click: colour the map by Sales Price' },
-      { k: '$/SqFt', v: money(s.avgSqft), c: '#00d4ff', metric: 'Price per Sqft', hint: 'Click: colour the map by Sale Price / Sq.Ft.' },
-      { k: 'Avg DOM', v: `${Math.round(s.avgDom || 0)}d`, c: '#a855f7', metric: 'Days on Market', hint: 'Click: colour the map by Sale Days on Market' },
-    ];
-    $('#quick-stats').innerHTML =
-      tiles.map((t) => `<div class="tile${t.metric ? ' clickable' : ''}" ${t.metric ? `data-metric="${t.metric}"` : ''} title="${t.hint}"><span class="k">${t.k}</span><span class="v" style="color:${t.c}">${t.v}</span></div>`).join('') +
-      `<div class="tile wide" title="Sum of the closed sale prices in this selection"><span class="k">Total Volume</span><span class="v">${money(s.totalVolume)}</span></div>`;
-    $$('#quick-stats .tile[data-metric]').forEach((el) => el.addEventListener('click', () => setMetric(el.dataset.metric)));
   }
 
   /** Market Health — Real_Stat's model: last N days (30/60/90/180) before
@@ -774,21 +761,130 @@
     });
   }
 
-  function renderTopAreas(areas) {
+  // ── Top Areas — Forecast Comparison (Real_Stat's "Forecast Comparison —
+  // Selected Polygons"): one Prophet summary per area, ranked. ─────────────
+  const FC_SORTS = ['Annual %', 'Annual Δ', 'R²', 'Baseline', '3-yr Forecast', 'Region'];
+  const FC_COL = { 'Annual %': 1, 'Annual Δ': 2, 'R²': 3, 'Baseline': 4, '3-yr Forecast': 5 };
+  let fcCmpSeq = 0;
+
+  async function loadForecastComparison() {
     const host = $('#top-areas');
-    if (!areas || !areas.length) { host.innerHTML = '<div class="empty-state">No areas with data for this selection.</div>'; return; }
-    const max = Math.max(...areas.map((a) => a.value || 0)) || 1;
-    host.innerHTML = '<div class="bar-chart">' + areas.map((a) => `
-      <div class="bar-row clickable" data-pid="${Number(a.poly_id)}" title="${escapeHtml(a.label)}: ${formatValue(state.metric, a.value)} · ${Number(a.count || 0).toLocaleString()} properties — click to select it on the map">
-        <span class="bar-name" title="${escapeHtml(a.label)}">${escapeHtml(a.label)}</span>
-        <span class="bar-val">${formatValue(state.metric, a.value)}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, ((a.value || 0) / max) * 100)}%;background:#2c7be5"></div></div>
-      </div>`).join('') + '</div>';
-    // Interactive: clicking a bar selects that area on the map (same as
-    // clicking its polygon), so the report follows the selection.
-    host.querySelectorAll('[data-pid]').forEach((row) => {
-      row.addEventListener('click', () => selectPoly(Number(row.dataset.pid)));
-    });
+    if (!host) return;
+    const seq = ++fcCmpSeq;
+    host.innerHTML = '<div class="empty-state">Comparing forecasts…</div>';
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('metric', state.metric);
+    params.set('selected', selectedIds().join('|'));
+    let data;
+    try { data = await api('/api/forecast-comparison', params); }
+    catch (err) { data = { status: 'error', message: 'The forecast comparison could not be loaded.' }; }
+    if (seq !== fcCmpSeq) return;
+    state.lastComparison = data;
+    renderForecastComparison();
+    refreshMapWindows();
+  }
+
+  /** Real_Stat's value formats: compact money, ratio to 3 decimals, days. */
+  function cmpFmt(v) {
+    const m = state.metric;
+    if (v == null || !isFinite(v)) return '—';
+    if (m === 'Rent-to-Sale Ratio') return v.toFixed(3);
+    if (/Days On Market|Days on Market/.test(m)) return `${Math.round(v).toLocaleString()} days`;
+    const sgn = v < 0 ? '-' : '', a = Math.abs(v);
+    if (a >= 1e6) { const x = a / 1e6; return `${sgn}$${Math.abs(x - Math.round(x)) > 1e-9 ? x.toFixed(1) : Math.round(x)}M`; }
+    if (a >= 1e3) return `${sgn}$${Math.round(a / 1e3)}K`;
+    return `${sgn}$${/Sqft/.test(m) && a < 100 ? a.toFixed(2) : Math.round(a)}`;   // $/sqft rents need cents
+  }
+  const cmpDelta = (v) => `${v >= 0 ? '+' : ''}${cmpFmt(v)}/yr`;
+
+  function renderForecastComparison() {
+    const host = $('#top-areas');
+    const d = state.lastComparison;
+    if (!host) return;
+    if (!d || d.status !== 'ok') {
+      host.innerHTML = `<div class="empty-state">${escapeHtml((d && d.message) || 'Not enough data.')}</div>`;
+      return;
+    }
+    const label = (pid) => {
+      const f = state.features[pid];
+      return (f && f.properties && (f.properties.label || f.properties.name)) || `Area ${pid}`;
+    };
+    let rows = d.rows.map((r) => ({ pid: r[0], v: r, region: label(r[0]) }));
+    const sort = state.fcSort || { col: 'Annual %', asc: false };
+    const key = (r) => (sort.col === 'Region' ? r.region.toLowerCase() : r.v[FC_COL[sort.col]]);
+    const cmp = (a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (sort.asc ? 1 : -1); };
+    const total = rows.length;
+    if (rows.length > 10) {
+      // Real_Stat: always keep the extremes of the key columns, fill the rest by sort order.
+      const ext = new Set();
+      ['Annual %', '3-yr Forecast', 'Annual Δ', 'Baseline'].forEach((c) => {
+        const i = FC_COL[c];
+        ext.add(rows.reduce((m, r) => (r.v[i] > m.v[i] ? r : m)).pid);
+        ext.add(rows.reduce((m, r) => (r.v[i] < m.v[i] ? r : m)).pid);
+      });
+      const rest = rows.filter((r) => !ext.has(r.pid)).sort(cmp).slice(0, Math.max(0, 10 - ext.size));
+      rows = rows.filter((r) => ext.has(r.pid)).concat(rest);
+    }
+    rows.sort(cmp);
+    const cardCol = sort.col === 'Region' ? 'Annual %' : sort.col;
+    const labels = {
+      'Annual %': ['▲ Fastest / growing', '▼ Slowest / declining', (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%/yr`],
+      'Annual Δ': ['▲ Highest annual gain', '▼ Lowest annual gain', cmpDelta],
+      'R²': ['▲ Most reliable model', '▼ Least reliable model', (v) => v.toFixed(2)],
+      'Baseline': ['▲ Highest baseline', '▼ Lowest baseline', cmpFmt],
+      '3-yr Forecast': ['▲ Highest 3-yr forecast', '▼ Lowest 3-yr forecast', cmpFmt],
+    }[cardCol];
+    const top = rows[0], bot = rows[rows.length - 1];
+    const box = (r, cls, lbl) => `<div class="cmp-box ${cls}" data-pid="${r.pid}" title="Select ${escapeHtml(r.region)} on the map">
+        <div class="cmp-box-l">${lbl}</div><div class="cmp-box-r">${escapeHtml(r.region)}</div>
+        <div class="cmp-box-v">${labels[2](r.v[FC_COL[cardCol]])}</div>
+        <div class="cmp-box-s">Annual % ${r.v[1] >= 0 ? '+' : ''}${r.v[1].toFixed(2)}%/yr · 3-yr ${cmpFmt(r.v[5])}</div></div>`;
+    // bar chart of the sort column (Real_Stat: green gains / red losses; blue for levels)
+    const bi = FC_COL[cardCol];
+    const vals = rows.map((r) => r.v[bi]);
+    const signed = ['Annual %', 'Annual Δ', 'R²'].includes(cardCol);
+    const vmax = Math.max(...vals, 0), vmin = Math.min(...vals, 0);
+    const W = 600, H = 210, pl = 8, pr = 8, pt = 18, pb = 70;
+    const span = (vmax - vmin) || 1;
+    const yv = (v) => pt + (1 - (v - vmin) / span) * (H - pt - pb);
+    const bw = (W - pl - pr) / rows.length;
+    const barColor = (v) => (cardCol === 'R²' ? (v >= 0.4 ? '#00c48c' : '#ff5c33') : signed ? (v >= 0 ? '#00c48c' : '#ff5c33') : '#4a9eff');
+    const bars = rows.map((r, i) => {
+      const v = r.v[bi], x = pl + i * bw + bw * 0.15, w = bw * 0.7;
+      const y1 = yv(Math.max(v, 0)), y2 = yv(Math.min(v, 0));
+      const txt = labels[2](v);
+      const lx = x + w / 2, ly = H - pb + 10;
+      return `<g class="cmp-bar" data-pid="${r.pid}"><title>${escapeHtml(r.region)}: ${txt}</title>
+        <rect x="${x.toFixed(1)}" y="${y1.toFixed(1)}" width="${w.toFixed(1)}" height="${Math.max(1, y2 - y1).toFixed(1)}" rx="2" fill="${barColor(v)}"/>
+        <text x="${lx.toFixed(1)}" y="${(v >= 0 ? y1 - 4 : y2 + 11).toFixed(1)}" text-anchor="middle" font-size="10" fill="#d1d5db">${txt}</text>
+        <text transform="translate(${lx.toFixed(1)},${ly.toFixed(1)}) rotate(-35)" text-anchor="end" font-size="10" fill="#9ca3af">${escapeHtml(r.region.length > 22 ? r.region.slice(0, 21) + '…' : r.region)}</text></g>`;
+    }).join('');
+    const zero = signed ? `<line x1="${pl}" x2="${W - pr}" y1="${yv(0).toFixed(1)}" y2="${yv(0).toFixed(1)}" stroke="#666" stroke-dasharray="4 3"/>` : '';
+    const r2 = (v) => `${v.toFixed(2)} ${v < 0.4 ? '<span class="cmp-warn" title="R² below 0.40: low reliability">⚠</span>' : '<span class="cmp-ok">✓</span>'}`;
+    host.innerHTML = `
+      <div class="cmp-controls">
+        <label>Sort by <select data-fc-sort="col">${FC_SORTS.map((c) => `<option${c === sort.col ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+        <label class="check"><input type="checkbox" data-fc-sort="asc"${sort.asc ? ' checked' : ''}/> Ascending</label>
+      </div>
+      <div class="cmp-boxes">${box(top, 'up', labels[0])}${rows.length > 1 ? box(bot, 'down', labels[1]) : ''}</div>
+      <div class="cmp-table-wrap"><table class="cmp-table">
+        <thead><tr><th>#</th><th>Region</th><th>Baseline</th><th>Annual Δ</th><th>Annual %</th><th>R²</th><th>3-yr Forecast</th></tr></thead>
+        <tbody>${rows.map((r, i) => `<tr data-pid="${r.pid}" title="Select ${escapeHtml(r.region)} on the map">
+          <td>${i + 1}</td><td class="cmp-region">${escapeHtml(r.region)}</td><td>${cmpFmt(r.v[4])}</td>
+          <td class="${r.v[2] >= 0 ? 'pos' : 'neg'}">${cmpDelta(r.v[2])}</td>
+          <td class="${r.v[1] >= 0 ? 'pos' : 'neg'}">${r.v[1] >= 0 ? '+' : ''}${r.v[1].toFixed(2)}%</td>
+          <td>${r2(r.v[3])}</td><td>${cmpFmt(r.v[5])}</td></tr>`).join('')}</tbody></table></div>
+      <svg class="cmp-chart" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${zero}${bars}</svg>
+      <div class="footnote">Prophet trend + seasonal model per area (as in Real_Stat), fitted on full history${d.computedAt ? ` (computed ${d.computedAt})` : ''}; areas missing from that cache are fitted on the selected Time Period. R² below 0.40 = low reliability.
+        ${total > 10 ? ` Showing 10 of ${total.toLocaleString()} ${d.allAreas ? 'areas (no selection: all areas)' : 'selected areas'}: the extremes are always included.` : ''}${d.skipped ? ` ${d.skipped} area(s) not fitted (no cached forecast${state.period && ['30d', '90d', '6m', 'ytd'].includes(state.period) ? '; Time Period under 1 year' : ''}).` : ''} Click a row or bar to select that area.</div>`;
+  }
+
+  function onComparisonSort(el) {
+    const cur = state.fcSort || { col: 'Annual %', asc: false };
+    state.fcSort = el.dataset.fcSort === 'col' ? { ...cur, col: el.value } : { ...cur, asc: el.checked };
+    renderForecastComparison();
+    refreshMapWindows();
   }
 
   /** Select one area by poly_id, exactly like clicking its polygon. */
@@ -987,7 +1083,7 @@
     const W = 1200, H = 260, pl = 64, pr = 14, pt = 14, pb = 30;
     const t = (p) => new Date(`${p}T00:00:00`).getTime();
     const t0 = t(all[0].period), t1 = t(all[all.length - 1].period);
-    const vals = all.flatMap((r) => [r.lo, r.hi, r.yhat]).concat((d.actual || []).map((a) => a.value));
+    const vals = all.flatMap((r) => [r.lo, r.hi, r.yhat].concat(r.trend != null ? [r.trend] : [])).concat((d.actual || []).map((a) => a.value));
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (hi <= lo) hi = lo + 1;
     const pad = (hi - lo) * 0.06; lo = Math.max(0, lo - pad); hi += pad;
@@ -998,6 +1094,18 @@
       + all.slice().reverse().map((r) => `L${x(r.period).toFixed(1)},${y(r.lo).toFixed(1)}`).join('') + 'Z';
     // Join the forecast to the last fitted point so the line is continuous.
     const futureLine = fitted.length ? [fitted[fitted.length - 1]].concat(future) : future;
+    // Trend: Prophet's trend component (the curve without its seasonal
+    // wiggle), drawn across history and forecast. Green = rising, red = falling,
+    // judged over the 5 forecast years.
+    const hasTrend = all.length && all[0].trend != null;
+    const trStart = fitted.length ? fitted[fitted.length - 1].trend : (all[0] || {}).trend;
+    const trEnd = future.length ? future[future.length - 1].trend : trStart;
+    const trYears = future.length ? (t(future[future.length - 1].period) - t((fitted[fitted.length - 1] || future[0]).period)) / (365.25 * 86400000) : 0;
+    const trPct = hasTrend && trStart > 0 && trYears > 0 ? (Math.pow(trEnd / trStart, 1 / trYears) - 1) * 100 : 0;
+    const trUp = trPct >= 0;
+    const trColor = Math.abs(trPct) < 0.25 ? '#9ca3af' : trUp ? '#34d399' : '#fb7185';
+    const trWord = Math.abs(trPct) < 0.25 ? 'Flat trend' : trUp ? 'Upward trend' : 'Downward trend';
+    const trendPath = hasTrend ? all.map((r, i) => `${i ? 'L' : 'M'}${x(r.period).toFixed(1)},${y(r.trend).toFixed(1)}`).join('') : '';
     const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => {
       const v = lo + (hi - lo) * f;
       return `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#ffffff14"/>`
@@ -1018,6 +1126,8 @@
         <span><i class="pf-ln" style="background:#60a5fa"></i>Fitted</span>
         <span><i class="pf-ln" style="background:#c084fc"></i>Forecast</span>
         <span><i class="pf-dot"></i>Actual median</span>
+        ${hasTrend ? `<span><i class="pf-ln pf-ln-dash" style="color:${trColor}"></i>Trend</span>
+        <span class="pf-trend-badge" style="color:${trColor};border-color:${trColor}66">${trUp ? '▲' : '▼'} ${trWord} · ${trPct >= 0 ? '+' : ''}${trPct.toFixed(1)}%/yr</span>` : ''}
       </div>
       <div class="pf-chart" data-geo="${[W, H, pl, pr, pt, pb, t0, t1, lo, hi].join(',')}">
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
@@ -1027,6 +1137,7 @@
         ${dots}
         <path d="${line(fitted)}" fill="none" stroke="#60a5fa" stroke-width="2.2"/>
         <path d="${line(futureLine)}" fill="none" stroke="#c084fc" stroke-width="2.6"/>
+        ${hasTrend ? `<path d="${trendPath}" fill="none" stroke="${trColor}" stroke-width="2.4" stroke-dasharray="9 6" opacity=".95"/>` : ''}
         <g class="pf-hover" visibility="hidden">
           <line class="pf-vline" y1="${pt}" y2="${H - pb}" stroke="#e5e7eb" stroke-opacity=".45" stroke-dasharray="4 4"/>
           <circle class="pf-band-hi" r="3" fill="#a78bfa"/><circle class="pf-band-lo" r="3" fill="#a78bfa"/>
@@ -1086,6 +1197,7 @@
       tip.innerHTML = `<div class="pf-tip-h">${label(best.period)}</div>
         <div><i style="background:${best.color}"></i>${best.kind}: <b>${fmt(best.yhat)}</b></div>
         <div class="pf-tip-m">80% range ${fmt(best.lo)} – ${fmt(best.hi)}</div>
+        ${best.trend != null ? `<div class="pf-tip-m">Trend ${fmt(best.trend)}</div>` : ''}
         ${a ? `<div class="pf-tip-m">Actual median ${fmt(a.value)} · ${Number(a.n).toLocaleString()} closings</div>` : ''}`;
       tip.hidden = false;
       const bx = box.getBoundingClientRect();
@@ -1279,6 +1391,16 @@
     state.customMetric = null;
     const auto = $('#auto-scale');
     if (auto) auto.checked = true;
+  }
+
+  function initForecastComparison() {
+    const host = $('#top-areas');
+    if (!host) return;
+    host.addEventListener('change', (e) => { if (e.target.matches('[data-fc-sort]')) onComparisonSort(e.target); });
+    host.addEventListener('click', (e) => {
+      const el = e.target.closest('[data-pid]');
+      if (el && !e.target.closest('select, input, label')) selectPoly(Number(el.dataset.pid));
+    });
   }
 
   function initMarketHealth() {
@@ -1917,11 +2039,10 @@
   // be pinned as a draggable window floating over the map (max 3 at once).
   // The boxes refresh with the fresh numbers every time a report is generated.
   const WINDOW_WIDTH = {
-    'Quick Stats': 320,
     'Market Health': 340,
     'Sales · Tax · Rent': 400,
     'Time Series': 400,
-    'Top Areas': 360,
+    'Top Areas — Forecast Comparison': 460,
     'Year Built': 340,
     'Month-to-Month Comparison': 400,
     'Forecast (next 5 years)': 420,
@@ -1969,7 +2090,7 @@
     if (!body || !src) return;
     body.innerHTML = src.innerHTML;
     // The copy must not carry the card's ids: the map sits before the report
-    // in the page, so $('#quick-stats') would find the box instead of the
+    // in the page, so $('#market-health') would find the box instead of the
     // card and the next report would be written into the copy.
     body.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
     // The copied charts have no listeners: wire their hover again.
@@ -2029,6 +2150,7 @@
     });
     body.addEventListener('change', (e) => {
       if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
+      if (e.target.matches('[data-fc-sort]')) onComparisonSort(e.target);
     });
     win.append(head, body);
     fillWindowBody(win, card);
@@ -2090,6 +2212,159 @@
     handle.addEventListener('pointercancel', stop);
   }
 
+  // ── report card layout (owner 2026-12-23) ─────────────────────────────────
+  // Same-size cards, two per row; content that does not fit scrolls inside
+  // the card. Each card can be expanded to the full width (and its full
+  // height) and dragged by its handle to a new place. The order and the
+  // expanded cards are remembered in this browser.
+  const LAYOUT_KEY = 'resdogs.reportLayout.v1';
+  const ICON_EXPAND = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>';
+  const ICON_SHRINK = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="M14 10l7-7"/><path d="M3 21l7-7"/></svg>';
+  const ICON_GRIP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="5" r="1.6"/><circle cx="15" cy="5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/></svg>';
+
+  function cardGrid() { return $('#report-cards'); }
+  function reportCards() { return $$('#report-cards > .card'); }
+
+  function readLayout() {
+    try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null') || {}; } catch (err) { return {}; }
+  }
+  function saveLayout() {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify({
+        order: reportCards().map((c) => c.dataset.card),
+        expanded: reportCards().filter((c) => c.classList.contains('expanded')).map((c) => c.dataset.card),
+      }));
+    } catch (err) { /* storage blocked: the layout just is not remembered */ }
+  }
+
+  function setExpanded(card, on) {
+    card.classList.toggle('expanded', on);
+    const btn = card.querySelector('[data-card-expand]');
+    if (btn) {
+      btn.innerHTML = on ? ICON_SHRINK : ICON_EXPAND;
+      btn.title = on ? 'Back to normal size' : 'Expand to full width';
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+  }
+
+  /** Expand + drag buttons in every card header (next to the pin). */
+  function syncCardTools() {
+    reportCards().forEach((card) => {
+      const head = card.querySelector('.card-head');
+      if (!head) return;
+      const existing = head.querySelector('.card-tools');
+      if (existing) {
+        // the pin button is added later by syncPinButtons: keep it in the group
+        const pinLate = head.querySelector(':scope > [data-pin-card]');
+        if (pinLate) existing.append(pinLate);
+        return;
+      }
+      const tools = document.createElement('div');
+      tools.className = 'card-tools';
+      const exp = document.createElement('button');
+      exp.type = 'button';
+      exp.className = 'pin-btn';
+      exp.dataset.cardExpand = '1';
+      exp.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const on = !card.classList.contains('expanded');
+        setExpanded(card, on);
+        if (on) card.classList.remove('collapsed');
+        saveLayout();
+        if (on) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      const grip = document.createElement('button');
+      grip.type = 'button';
+      grip.className = 'pin-btn card-grip';
+      grip.dataset.cardGrip = '1';
+      grip.title = 'Drag to move this card';
+      grip.setAttribute('aria-label', 'Drag to move this card');
+      grip.innerHTML = ICON_GRIP;
+      grip.addEventListener('click', (e) => e.stopPropagation());
+      wireCardDrag(card, grip);
+      const pin = head.querySelector('[data-pin-card]');
+      tools.append(grip, exp);
+      if (pin) tools.append(pin);
+      head.appendChild(tools);
+      setExpanded(card, card.classList.contains('expanded'));
+    });
+  }
+
+  /** Drag a card by its grip: it follows the pointer, the others make room. */
+  function wireCardDrag(card, grip) {
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const grid = cardGrid();
+      // Listen on the document, not with pointer capture on the grip: moving
+      // the card in the DOM drops the capture, which ended the drag early.
+      card.classList.add('dragging');
+      document.body.classList.add('card-dragging');
+      let scrollTimer = null;
+      const move = (ev) => {
+        // auto-scroll near the window edges
+        clearInterval(scrollTimer);
+        const edge = 70;
+        if (ev.clientY < edge || ev.clientY > window.innerHeight - edge) {
+          const dy = ev.clientY < edge ? -14 : 14;
+          scrollTimer = setInterval(() => window.scrollBy(0, dy), 16);
+        }
+        const target = document.elementFromPoint(ev.clientX, ev.clientY);
+        const over = target && target.closest('#report-cards > .card');
+        if (!over || over === card) return;
+        const cards = reportCards();
+        const from = cards.indexOf(card), to = cards.indexOf(over);
+        grid.insertBefore(card, from < to ? over.nextSibling : over);
+      };
+      const up = () => {
+        clearInterval(scrollTimer);
+        card.classList.remove('dragging');
+        document.body.classList.remove('card-dragging');
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        document.removeEventListener('pointercancel', up);
+        saveLayout();
+      };
+      document.addEventListener('pointermove', move);
+      document.addEventListener('pointerup', up);
+      document.addEventListener('pointercancel', up);
+    });
+  }
+
+  function applySavedLayout() {
+    const grid = cardGrid();
+    if (!grid) return;
+    const saved = readLayout();
+    if (Array.isArray(saved.order)) {
+      saved.order.forEach((k) => {
+        const c = grid.querySelector(`:scope > .card[data-card="${k}"]`);
+        if (c) grid.appendChild(c);
+      });
+    }
+    const exp = new Set(saved.expanded || []);
+    reportCards().forEach((c) => setExpanded(c, exp.has(c.dataset.card)));
+  }
+
+  function initCardLayout() {
+    const grid = cardGrid();
+    if (!grid) return;
+    grid.dataset.defaultOrder = reportCards().map((c) => c.dataset.card).join(',');
+    applySavedLayout();
+    syncCardTools();
+    const reset = $('#report-layout-reset');
+    if (reset) reset.addEventListener('click', () => {
+      try { localStorage.removeItem(LAYOUT_KEY); } catch (err) { /* ignore */ }
+      grid.dataset.defaultOrder.split(',').forEach((k) => {
+        const c = grid.querySelector(`:scope > .card[data-card="${k}"]`);
+        if (c) grid.appendChild(c);
+      });
+      reportCards().forEach((c) => { setExpanded(c, false); c.classList.remove('collapsed'); });
+      toast('Card layout reset.');
+    });
+  }
+
   // ── guided tour (mirrors new kwizi's TourModal) ───────────────────────────
   const TOUR_STEPS = [
     { title: 'Welcome to Kwizi Market Explorer', icon: '🧭', placement: 'center', text: 'Explore the Houston real-estate market with interactive maps, local insights and detailed area reports.' },
@@ -2102,7 +2377,7 @@
     { sel: '[data-section="advanced"]', title: 'Advanced filters', icon: '⚙️', placement: 'right', text: 'Square footage, lot size, year built, DOM, list-to-sale, property type, cities and schools.' },
     { sel: '.map-tools', title: 'Map tools', icon: '🖱️', placement: 'left', text: 'Select individual areas, draw a box or a lasso. Every area inside is selected automatically.' },
     { sel: '#map', title: 'Select on the map', icon: '🎯', placement: 'center', text: 'Click any polygon to select it. With Multi-select on you can add or remove areas one by one.' },
-    { sel: '#tool-report', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Quick Stats, Market Health, Sales · Tax · Rent, Time Series, Top Areas, Month-to-Month Comparison, Forecast and Year Built.' },
+    { sel: '#tool-report', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Market Health, Sales · Tax · Rent, Time Series, Top Areas (forecast comparison), Month-to-Month Comparison, Forecast and Year Built. Drag a card by its handle to rearrange, or expand it to full width.' },
     { title: 'You are ready', icon: '✅', placement: 'center', text: 'Every card is interactive: hover the charts, click a stat to recolour the map, collapse a card from its header, or pin it as a draggable box on the map. Press Tour any time to see this again.' },
   ];
   let tourIdx = 0;
@@ -2212,6 +2487,8 @@
     initRanges();
     initScale();
     initMarketHealth();
+    initForecastComparison();
+    initCardLayout();
     initMapTools();
     initSidebar();
     initSearch();
