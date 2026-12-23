@@ -920,6 +920,10 @@
 
   function renderProphetForecast(d) {
     const host = $('#prophet-forecast');
+    if (d && d.status === 'short_period') {
+      host.innerHTML = `<div class="pf-warning" role="status"><span aria-hidden="true">⚠</span>${escapeHtml(d.message)}</div>`;
+      return;
+    }
     if (!d || d.status !== 'ok') {
       host.innerHTML = `<div class="empty-state">${escapeHtml((d && d.message) || 'Not enough data.')}</div>`;
       return;
