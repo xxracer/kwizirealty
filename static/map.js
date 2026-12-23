@@ -800,17 +800,66 @@
     if (state.reportOpen) renderReport();
   }
 
+  /** Year Built — a pie chart. The slice under the pointer (or its legend
+   *  row) slides out a little and its numbers show above the legend. */
+  const YB_COLORS = ['#2c7be5', '#00d4ff', '#7c3aed', '#f59e0b', '#10b981'];
+
   function renderYearBuilt(buckets) {
     const host = $('#year-built');
     const total = buckets.reduce((a, b) => a + b.count, 0);
     if (!total) { host.innerHTML = '<div class="empty-state">No year-built data for this selection.</div>'; return; }
-    const colors = ['#2c7be5', '#00d4ff', '#7c3aed', '#f59e0b', '#10b981'];
-    host.innerHTML = '<div class="bar-chart">' + buckets.map((b, i) => `
-      <div class="bar-row" title="${b.bucket}: ${b.count.toLocaleString()} properties (${(100 * b.count / total).toFixed(1)}%)">
-        <span class="bar-name">${b.bucket}</span>
-        <span class="bar-val">${b.count.toLocaleString()}</span>
-        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, (b.count / total) * 100)}%;background:${colors[i] || colors[0]}"></div></div>
-      </div>`).join('') + '</div>';
+    const cx = 110, cy = 110, r = 92, pop = 9;
+    let start = -Math.PI / 2;                       // first slice starts at 12 o'clock
+    const slices = [];
+    buckets.forEach((b, i) => {
+      if (!b.count) return;
+      const angle = (b.count / total) * Math.PI * 2;
+      const end = start + angle, mid = start + angle / 2;
+      const pt = (a) => `${(cx + r * Math.cos(a)).toFixed(2)},${(cy + r * Math.sin(a)).toFixed(2)}`;
+      const d = angle >= Math.PI * 2 - 1e-6
+        ? `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`   // one bucket = full circle
+        : `M${cx},${cy}L${pt(start)}A${r},${r} 0 ${angle > Math.PI ? 1 : 0},1 ${pt(end)}Z`;
+      const pct = (100 * b.count) / total;
+      slices.push({ i, b, d, pct, dx: (pop * Math.cos(mid)).toFixed(2), dy: (pop * Math.sin(mid)).toFixed(2),
+        lx: cx + r * 0.62 * Math.cos(mid), ly: cy + r * 0.62 * Math.sin(mid) });
+      start = end;
+    });
+    const tip = (s) => `${s.b.bucket}: ${s.b.count.toLocaleString()} properties (${s.pct.toFixed(1)}%)`;
+    host.innerHTML = `
+      <div class="yb-wrap" data-total="${total}">
+        <svg class="yb-pie" viewBox="0 0 220 220" role="img" aria-label="Year built distribution">
+          ${slices.map((s) => `<g class="yb-slice" data-i="${s.i}" style="--dx:${s.dx}px;--dy:${s.dy}px">
+            <path d="${s.d}" fill="${YB_COLORS[s.i] || YB_COLORS[0]}" stroke="#0b1220" stroke-width="2"/>
+            ${s.pct >= 6 ? `<text x="${s.lx.toFixed(1)}" y="${(s.ly + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${Math.round(s.pct)}%</text>` : ''}
+            <title>${tip(s)}</title></g>`).join('')}
+        </svg>
+        <div class="yb-side">
+          <div class="yb-readout" data-default="${total.toLocaleString()} properties with a year built">${total.toLocaleString()} properties with a year built</div>
+          ${slices.map((s) => `<div class="yb-row" data-i="${s.i}" data-tip="${tip(s)}">
+            <span class="yb-sw" style="background:${YB_COLORS[s.i] || YB_COLORS[0]}"></span>
+            <span class="yb-name">${s.b.bucket}</span>
+            <span class="yb-n">${s.b.count.toLocaleString()}</span>
+            <span class="yb-p">${s.pct.toFixed(1)}%</span></div>`).join('')}
+        </div>
+      </div>`;
+    wireYearBuilt(host);
+  }
+
+  /** Hover a slice or a legend row: pop the slice, highlight the row, show its numbers. */
+  function wireYearBuilt(root) {
+    const wrap = root.querySelector('.yb-wrap');
+    if (!wrap) return;
+    const readout = wrap.querySelector('.yb-readout');
+    const set = (i) => {
+      wrap.querySelectorAll('.yb-slice, .yb-row').forEach((el) => el.classList.toggle('active', el.dataset.i === i));
+      const row = i == null ? null : wrap.querySelector(`.yb-row[data-i="${i}"]`);
+      readout.textContent = row ? row.dataset.tip : readout.dataset.default;
+      readout.classList.toggle('on', !!row);
+    };
+    wrap.querySelectorAll('.yb-slice, .yb-row').forEach((el) => {
+      el.addEventListener('mouseenter', () => set(el.dataset.i));
+      el.addEventListener('mouseleave', () => set(null));
+    });
   }
 
   /** Month-to-Month Comparison (was "5-Year Forecast": it never forecast —
@@ -914,6 +963,7 @@
       data = { status: 'error', message: 'The forecast could not be loaded.' };
     }
     if (seq !== forecastSeq) return;          // a newer report replaced this one
+    state.lastForecast = data;
     renderProphetForecast(data);
     refreshMapWindows();
   }
@@ -965,6 +1015,7 @@
         <span><i class="pf-ln" style="background:#c084fc"></i>Forecast</span>
         <span><i class="pf-dot"></i>Actual median</span>
       </div>
+      <div class="pf-chart" data-geo="${[W, H, pl, pr, pt, pb, t0, t1, lo, hi].join(',')}">
       <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
         ${grid}${xlabels}
         <rect x="${split.toFixed(1)}" y="${pt}" width="${(W - pr - split).toFixed(1)}" height="${H - pt - pb}" fill="#c084fc" opacity=".04"/>
@@ -972,14 +1023,78 @@
         ${dots}
         <path d="${line(fitted)}" fill="none" stroke="#60a5fa" stroke-width="2.2"/>
         <path d="${line(futureLine)}" fill="none" stroke="#c084fc" stroke-width="2.6"/>
+        <g class="pf-hover" visibility="hidden">
+          <line class="pf-vline" y1="${pt}" y2="${H - pb}" stroke="#e5e7eb" stroke-opacity=".45" stroke-dasharray="4 4"/>
+          <circle class="pf-band-hi" r="3" fill="#a78bfa"/><circle class="pf-band-lo" r="3" fill="#a78bfa"/>
+          <circle class="pf-pt" r="5.5" stroke="#0b1220" stroke-width="2"/>
+        </g>
+        <rect class="pf-hit" x="${pl}" y="${pt}" width="${W - pl - pr}" height="${H - pt - pb}" fill="transparent"/>
       </svg>
+      <div class="pf-tip" hidden></div>
+      </div>
       ${s && s.baseline != null ? `<div class="stat-grid pf-stats">
         <div class="stat-tile"><div class="k">Annual trend</div><div class="v" style="color:${s.annual_pct >= 0 ? '#34d399' : '#fb7185'}">${pct(s.annual_pct)}/yr</div></div>
         <div class="stat-tile"><div class="k">Now (fitted)</div><div class="v">${formatValue(state.metric, s.baseline)}</div></div>
         <div class="stat-tile"><div class="k">In 3 years</div><div class="v">${formatValue(state.metric, Math.max(0, s.forecast_3yr))}</div></div>
         <div class="stat-tile"><div class="k">Fit (R²)</div><div class="v">${s.r2.toFixed(2)}</div></div>
       </div>` : ''}
-      <div class="footnote">Prophet model (as in Real_Stat), fitted on ${Number(s.periods || (d.actual || []).length).toLocaleString()} ${fitted.length && future.length && (t(future[1] ? future[1].period : future[0].period) - t(future[0].period)) < 15 * 86400000 ? 'weekly' : 'monthly'} medians (${Number(s.samples || 0).toLocaleString()} closings) over the selected Time Period, projected 5 years ahead.</div>`;
+      <div class="footnote">Prophet model (as in Real_Stat), fitted on ${Number(s.periods || (d.actual || []).length).toLocaleString()} ${fitted.length && future.length && (t(future[1] ? future[1].period : future[0].period) - t(future[0].period)) < 15 * 86400000 ? 'weekly' : 'monthly'} medians (${Number(s.samples || 0).toLocaleString()} closings) over the selected Time Period, projected 5 years ahead. Point at the chart to read a month.</div>`;
+    wireForecastHover(host, d);
+  }
+
+  /** Point anywhere on the forecast chart: a guide line, a dot on the fitted
+   *  or forecast curve, and that month's value, 80% range and actual median. */
+  function wireForecastHover(root, d) {
+    const box = root.querySelector('.pf-chart');
+    if (!box || !d || d.status !== 'ok') return;
+    const svg = box.querySelector('svg');
+    const hit = box.querySelector('.pf-hit');
+    const hover = box.querySelector('.pf-hover');
+    const tip = box.querySelector('.pf-tip');
+    const [W, H, pl, pr, pt, pb, t0, t1, lo, hi] = box.dataset.geo.split(',').map(Number);
+    const t = (p) => new Date(`${p}T00:00:00`).getTime();
+    const x = (ms) => pl + ((ms - t0) / Math.max(1, t1 - t0)) * (W - pl - pr);
+    const y = (v) => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+    const actual = new Map((d.actual || []).map((a) => [a.period, a]));
+    const rows = (d.fitted || []).map((r) => ({ ...r, kind: 'Fitted', color: '#60a5fa' }))
+      .concat((d.forecast || []).map((r) => ({ ...r, kind: 'Forecast', color: '#c084fc' })))
+      .map((r) => ({ ...r, ms: t(r.period) }));
+    if (!rows.length) return;
+    const weekly = rows.length > 1 && rows[1].ms - rows[0].ms < 15 * 86400000;
+    const label = (p) => new Date(`${p}T00:00:00`).toLocaleDateString('en-US',
+      weekly ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', year: 'numeric' });
+    const fmt = (v) => formatValue(state.metric, v);
+    const show = (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const sx = ((ev.clientX - rect.left) / rect.width) * W;          // screen -> chart units
+      const ms = t0 + ((sx - pl) / (W - pl - pr)) * (t1 - t0);
+      let best = rows[0];
+      for (const r of rows) if (Math.abs(r.ms - ms) < Math.abs(best.ms - ms)) best = r;
+      const px = x(best.ms);
+      hover.setAttribute('visibility', 'visible');
+      hover.querySelector('.pf-vline').setAttribute('x1', px);
+      hover.querySelector('.pf-vline').setAttribute('x2', px);
+      const dot = hover.querySelector('.pf-pt');
+      dot.setAttribute('cx', px); dot.setAttribute('cy', y(best.yhat)); dot.setAttribute('fill', best.color);
+      hover.querySelector('.pf-band-hi').setAttribute('cx', px); hover.querySelector('.pf-band-hi').setAttribute('cy', y(best.hi));
+      hover.querySelector('.pf-band-lo').setAttribute('cx', px); hover.querySelector('.pf-band-lo').setAttribute('cy', y(best.lo));
+      const a = actual.get(best.period);
+      tip.innerHTML = `<div class="pf-tip-h">${label(best.period)}</div>
+        <div><i style="background:${best.color}"></i>${best.kind}: <b>${fmt(best.yhat)}</b></div>
+        <div class="pf-tip-m">80% range ${fmt(best.lo)} – ${fmt(best.hi)}</div>
+        ${a ? `<div class="pf-tip-m">Actual median ${fmt(a.value)} · ${Number(a.n).toLocaleString()} closings</div>` : ''}`;
+      tip.hidden = false;
+      const bx = box.getBoundingClientRect();
+      const left = (px / W) * rect.width + (rect.left - bx.left);
+      const flip = left > bx.width - 200;
+      tip.style.left = `${flip ? left - tip.offsetWidth - 14 : left + 14}px`;
+      tip.style.top = `${Math.max(0, ((y(best.yhat) / H) * rect.height) - tip.offsetHeight / 2)}px`;
+    };
+    const hide = () => { hover.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+    hit.addEventListener('mousemove', show);
+    hit.addEventListener('mouseleave', hide);
+    hit.addEventListener('touchstart', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
+    hit.addEventListener('touchmove', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
   }
 
   /** Clicking a year in the Month-to-Month bars filters the report to that year. */
@@ -1853,6 +1968,9 @@
     // in the page, so $('#quick-stats') would find the box instead of the
     // card and the next report would be written into the copy.
     body.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    // The copied charts have no listeners: wire their hover again.
+    if (body.querySelector('.pf-chart') && state.lastForecast) wireForecastHover(body, state.lastForecast);
+    if (body.querySelector('.yb-wrap')) wireYearBuilt(body);
   }
 
   function toggleMapWindow(card) {
