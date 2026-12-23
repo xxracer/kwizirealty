@@ -1479,8 +1479,12 @@ def market_health(
 
     # 1. Median CDOM of ACTIVE, unsold listings (Real_Stat: closed-sales DOM
     #    is survivorship-biased — it hides the stale unsold backlog).
+    #    The active listings (current_sales / current_rentals) are NOT
+    #    filtered (owner, 2026-12-23): the property filters apply to closed
+    #    sales and rentals only. (Real_Stat applies them here, and its price
+    #    filter then empties this input: active rows have no close price.)
     dom = _one(f'SELECT median("CDOM") AS v FROM {active_tbl} '
-               f'WHERE {area} AND "CDOM" IS NOT NULL AND ({pf})')
+               f'WHERE {area} AND "CDOM" IS NOT NULL')
     # 2. Median close / original list price (%).
     l2s = _one(f'SELECT median("Close Price" / NULLIF("Original List Price", 0) * 100) AS v '
                f'FROM {tbl} WHERE {area} AND "Close Price" IS NOT NULL '
@@ -1492,7 +1496,7 @@ def market_health(
     if cur_vol is not None and prev_vol is not None and prev_vol > 0:
         vol_trend = (cur_vol - prev_vol) / prev_vol * 100.0
     # 4. Months of inventory = active listings / average monthly closings.
-    #    (Real_Stat counts active listings without the property filters.)
+    #    Active listings unfiltered, as above (Real_Stat does the same here).
     active = _one(f"SELECT count(*) AS v FROM {active_tbl} WHERE {area}")
     months = max((e - s).days / 30.0, 1.0)
     moi = active / (cur_vol / months) if (active is not None and cur_vol) else None
