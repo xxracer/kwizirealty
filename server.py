@@ -378,6 +378,23 @@ def api_forecast(
     return JSONResponse(engine.prophet_forecast(metric, filters, period, boundary, selection))
 
 
+@app.get("/api/forecast-comparison")
+def api_forecast_comparison(
+    request: Request,
+    boundary: str = DEFAULT_BOUNDARY,
+    metric: str = DEFAULT_METRIC,
+    period: str = DEFAULT_PERIOD,
+):
+    """Top Areas card: Real_Stat's Forecast Comparison for the selected areas."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
+    poly_ids = _selected_from_query(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    return JSONResponse(engine.forecast_comparison(metric, filters, period, boundary, selection))
+
+
 @app.get("/api/report")
 def api_report(
     request: Request,

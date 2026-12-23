@@ -459,6 +459,7 @@
               </div>
               <div class="report-actions">
                 <div class="report-sel" id="report-sel">All visible areas</div>
+                <button class="link-btn" id="report-layout-reset" title="Put the cards back in their original order and size">Reset layout</button>
                 <button class="link-btn" id="report-back">Back to filters</button>
                 <button class="export-btn" id="report-print" title="Export as PDF">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
@@ -467,18 +468,8 @@
               </div>
             </div>
 
-            <div class="report-grid two">
-              <div class="card accent" style="color:#60a5fa">
-                <div class="card-head">
-                  <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#60a5fa"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
-                    <h3 class="card-title">Quick Stats</h3>
-                  </div>
-                </div>
-                <div class="card-body"><div class="tiles four" id="quick-stats"></div></div>
-              </div>
-
-              <div class="card accent" style="color:#f472b6">
+            <div class="report-cards" id="report-cards">
+              <div class="card accent" data-card="market-health" style="color:#f472b6">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
                     <div class="card-icon" style="color:#f472b6"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
@@ -487,20 +478,18 @@
                 </div>
                 <div class="card-body"><div id="market-health"></div></div>
               </div>
-            </div>
 
-            <div class="card accent" style="color:#34d399">
-              <div class="card-head">
-                <div style="display:flex;align-items:center;gap:.5rem">
-                  <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg></div>
-                  <h3 class="card-title">Sales · Tax · Rent</h3>
+              <div class="card accent" data-card="sales-tax-rent" style="color:#34d399">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg></div>
+                    <h3 class="card-title">Sales · Tax · Rent</h3>
+                  </div>
                 </div>
+                <div class="card-body" id="sales-tax-rent"></div>
               </div>
-              <div class="card-body" id="sales-tax-rent"></div>
-            </div>
 
-            <div class="report-grid two">
-              <div class="card accent" style="color:#22d3ee">
+              <div class="card accent" data-card="time-series" style="color:#22d3ee">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
                     <div class="card-icon" style="color:#22d3ee"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
@@ -510,45 +499,45 @@
                 <div class="card-body" id="time-series"></div>
               </div>
 
-              <div class="card accent" style="color:#34d399">
+              <div class="card accent" data-card="top-areas" style="color:#34d399">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
                     <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg></div>
-                    <h3 class="card-title">Top Areas</h3>
+                    <h3 class="card-title">Top Areas — Forecast Comparison</h3>
                   </div>
                 </div>
                 <div class="card-body" id="top-areas"></div>
               </div>
-            </div>
 
-            <div class="card accent" style="color:#a78bfa">
-              <div class="card-head">
-                <div style="display:flex;align-items:center;gap:.5rem">
-                  <div class="card-icon" style="color:#a78bfa"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg></div>
-                  <h3 class="card-title">Month-to-Month Comparison</h3>
+              <div class="card accent" data-card="month-compare" style="color:#a78bfa">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#a78bfa"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg></div>
+                    <h3 class="card-title">Month-to-Month Comparison</h3>
+                  </div>
                 </div>
+                <div class="card-body" id="forecast"></div>
               </div>
-              <div class="card-body" id="forecast"></div>
-            </div>
 
-            <div class="card accent" style="color:#c084fc">
-              <div class="card-head">
-                <div style="display:flex;align-items:center;gap:.5rem">
-                  <div class="card-icon" style="color:#c084fc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/><path d="M17 8h3v3" stroke-dasharray="2 2"/></svg></div>
-                  <h3 class="card-title">Forecast (next 5 years)</h3>
+              <div class="card accent" data-card="forecast" style="color:#c084fc">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#c084fc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/><path d="M17 8h3v3" stroke-dasharray="2 2"/></svg></div>
+                    <h3 class="card-title">Forecast (next 5 years)</h3>
+                  </div>
                 </div>
+                <div class="card-body" id="prophet-forecast"></div>
               </div>
-              <div class="card-body" id="prophet-forecast"></div>
-            </div>
 
-            <div class="card accent" style="color:#22d3ee">
-              <div class="card-head">
-                <div style="display:flex;align-items:center;gap:.5rem">
-                  <div class="card-icon" style="color:#22d3ee"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01"/></svg></div>
-                  <h3 class="card-title">Year Built</h3>
+              <div class="card accent" data-card="year-built" style="color:#22d3ee">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#22d3ee"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01"/></svg></div>
+                    <h3 class="card-title">Year Built</h3>
+                  </div>
                 </div>
+                <div class="card-body" id="year-built"></div>
               </div>
-              <div class="card-body" id="year-built"></div>
             </div>
           </div>
         </div>

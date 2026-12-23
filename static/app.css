@@ -578,6 +578,64 @@ body.ads-top.ads-bottom .map-card { height: calc(100vh - 362px); }
 .export-btn:hover { background: #1d4ed8; }
 
 .report-grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+
+/* Report cards (owner 2026-12-23): same size, two per row, content scrolls
+   inside, expand to full width, drag by the grip to rearrange. */
+.report-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+@media (max-width: 1023px) { .report-cards { grid-template-columns: minmax(0, 1fr); } }
+.report-cards > .card { height: var(--card-h, 470px); display: flex; flex-direction: column; }
+.report-cards > .card > .card-body { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.report-cards > .card.expanded { grid-column: 1 / -1; height: auto; min-height: var(--card-h, 470px); }
+.report-cards > .card.expanded > .card-body { overflow: visible; }
+.report-cards > .card.collapsed { height: auto; }
+.report-cards > .card.dragging { opacity: .55; outline: 2px dashed #60a5fa; outline-offset: 3px; }
+body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-select: none !important; }
+.card-tools { display: flex; align-items: center; gap: .35rem; flex-shrink: 0; }
+.card-grip { cursor: grab; touch-action: none; }
+.card.expanded [data-card-expand] { color: #93c5fd; background: rgba(59,130,246,.25); border-color: rgba(59,130,246,.5); }
+/* a visible, draggable scrollbar inside the cards */
+.report-cards .card-body::-webkit-scrollbar { width: 10px; height: 10px; }
+.report-cards .card-body::-webkit-scrollbar-track { background: rgba(255,255,255,.04); border-radius: 8px; }
+.report-cards .card-body::-webkit-scrollbar-thumb { background: rgba(148,163,184,.45); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+.report-cards .card-body::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,.75); background-clip: padding-box; border: 2px solid transparent; }
+.report-cards .card-body { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.55) rgba(255,255,255,.04); }
+@media print {
+  .report-cards > .card { height: auto !important; break-inside: avoid; }
+  .report-cards > .card > .card-body { overflow: visible !important; }
+  .card-tools, #report-layout-reset { display: none !important; }
+}
+
+/* Forecast trend line */
+.pf-ln-dash { width: 18px !important; height: 0 !important; border-top: 2.5px dashed currentColor; background: none !important; }
+.pf-trend-badge { margin-left: auto; font-weight: 700; padding: .05rem .5rem; border: 1px solid; border-radius: 9999px; }
+
+/* Top Areas — Forecast Comparison */
+.cmp-controls { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; font-size: 11px; color: #9ca3af; margin-bottom: .6rem; }
+.cmp-controls select { background: var(--tile); color: #e5e7eb; border: 1px solid rgba(255,255,255,.12); border-radius: .375rem; padding: .2rem .4rem; font-size: 12px; margin-left: .35rem; }
+.cmp-controls .check { display: inline-flex; align-items: center; gap: .35rem; }
+.cmp-boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin-bottom: .7rem; }
+.cmp-box { border-radius: .6rem; padding: .6rem .75rem; cursor: pointer; min-width: 0; }
+.cmp-box.up { background: #0d2b1f; border: 1px solid #00c48c; }
+.cmp-box.down { background: #2b0d0d; border: 1px solid #ff5c33; }
+.cmp-box-l { font-size: 11px; }
+.cmp-box.up .cmp-box-l { color: #6ee7b7; } .cmp-box.down .cmp-box-l { color: #fca5a5; }
+.cmp-box-r { font-size: 14px; font-weight: 700; color: #fff; line-height: 1.3; overflow-wrap: anywhere; }
+.cmp-box-v { font-size: 18px; font-weight: 800; margin-top: .15rem; }
+.cmp-box.up .cmp-box-v { color: #00c48c; } .cmp-box.down .cmp-box-v { color: #ff5c33; }
+.cmp-box-s { font-size: 11px; color: #9ca3af; margin-top: .1rem; }
+.cmp-table-wrap { overflow-x: auto; }
+.cmp-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.cmp-table th { text-align: right; color: #9ca3af; font-weight: 600; padding: .3rem .4rem; border-bottom: 1px solid rgba(255,255,255,.1); white-space: nowrap; }
+.cmp-table td { text-align: right; padding: .3rem .4rem; border-bottom: 1px solid rgba(255,255,255,.05); color: #e5e7eb; white-space: nowrap; }
+.cmp-table th:nth-child(2), .cmp-table td.cmp-region { text-align: left; }
+.cmp-table td.cmp-region { white-space: normal; min-width: 7rem; }
+.cmp-table tbody tr { cursor: pointer; }
+.cmp-table tbody tr:hover { background: rgba(255,255,255,.06); }
+.cmp-table td.pos { color: #34d399; } .cmp-table td.neg { color: #fb7185; }
+.cmp-warn { color: #fbbf24; } .cmp-ok { color: #34d399; }
+.cmp-chart { margin-top: .6rem; }
+.cmp-bar { cursor: pointer; } .cmp-bar:hover rect { filter: brightness(1.25); }
+
 @media (min-width: 1024px) { .report-grid.two { grid-template-columns: 1fr 1fr; } }
 
 /* ── report boxes ON the map (owner 2026-10-25: "permiteme agregar cajas al
