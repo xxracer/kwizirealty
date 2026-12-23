@@ -313,11 +313,11 @@
           <div style="display:flex;flex-direction:column;gap:.75rem">
             <label class="check" style="justify-content:space-between">
               <span style="display:flex;align-items:center;gap:.5rem;font-weight:600;color:#fff">
-                <input type="checkbox" id="scale-on"/> Scale Range on
+                <input type="checkbox" id="scale-on" checked/> Scale Range on
               </span>
-              <span id="scale-off-hint" style="font-size:10px;color:#6b7280">map = solid blue</span>
+              <span id="scale-off-hint" style="font-size:10px;color:#6b7280" hidden>map = solid blue</span>
             </label>
-            <div id="scale-controls" hidden>
+            <div id="scale-controls">
               <p style="font-size:10px;color:#6b7280;line-height:1.5;margin:.25rem 0 .75rem">
                 Controls the color scale of the map: each area is colored by where its metric value falls between Min and Max. With Auto scale on, Min/Max fit the current data automatically. Drag the handles on the bar to shrink or expand the range, or drag them back out to expand it again.
               </p>

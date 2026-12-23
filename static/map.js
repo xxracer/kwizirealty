@@ -24,8 +24,9 @@
     multiSelect: false,
     draft: JSON.parse(JSON.stringify(B.defaultFilters)),
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
-    scaleOn: false,
+    scaleOn: true,               // colour by value by default (solid blue said little)
     autoScale: true,
+    customMetric: null,          // the metric a dragged (custom) range belongs to
     reverse: false,
     customMin: null,
     customMax: null,
@@ -303,6 +304,7 @@
     state.metricValues = data.values || {};
     state.vmin = data.vmin;
     state.vmax = data.vmax;
+    if (!state.autoScale && state.customMetric !== state.metric) resetToAutoScale();
     paint();
     updateSummary();
     hideOverlay();
@@ -1008,6 +1010,16 @@
     refreshAll();
   }
 
+  /** Drop a custom (dragged) range and go back to Auto scale. */
+  function resetToAutoScale() {
+    state.autoScale = true;
+    state.customMin = null;
+    state.customMax = null;
+    state.customMetric = null;
+    const auto = $('#auto-scale');
+    if (auto) auto.checked = true;
+  }
+
   function initScale() {
     const on = $('#scale-on');
     on.addEventListener('change', () => {
@@ -1019,7 +1031,7 @@
     $('#auto-scale').addEventListener('change', (e) => {
       state.autoScale = e.target.checked;
       // Coming back to Auto drops any custom range.
-      if (state.autoScale) { state.customMin = null; state.customMax = null; }
+      if (state.autoScale) resetToAutoScale();
       updateSummary(); paint();
     });
     $('#reverse-colors').addEventListener('click', () => {
@@ -1053,6 +1065,7 @@
         }
         state.customMin = state.customMin ?? state.vmin;
         state.customMax = state.customMax ?? state.vmax;
+        state.customMetric = state.metric;
         el.classList.add('active');
         try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
 
@@ -1166,10 +1179,11 @@
       $('#metric-label').textContent = (B.metrics.find((m) => m.key === state.metric) || {}).label;
       $('#period-label').textContent = (B.periods.find((p) => p.key === state.period) || {}).label;
       $('#apply-filters').hidden = true;
-      state.scaleOn = false;
-      $('#scale-on').checked = false;
-      $('#scale-controls').hidden = true;
-      $('#scale-off-hint').hidden = false;
+      state.scaleOn = true;
+      resetToAutoScale();
+      $('#scale-on').checked = true;
+      $('#scale-controls').hidden = false;
+      $('#scale-off-hint').hidden = true;
       refreshAll();
     });
   }
