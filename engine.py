@@ -36,12 +36,36 @@ from metrics import (
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-# Vercel's bundle is read-only; only /tmp is writable there. Locally we keep
-# the downloaded GeoPackages next to the app so they survive restarts.
-GEOM_CACHE_DIR = (
-    os.environ.get("RESDOGS_CACHE_DIR")
-    or ("/tmp/resdogs-boundaries" if os.environ.get("VERCEL") else os.path.join(BASE_DIR, "data", "boundaries"))
-)
+def _pick_cache_dir() -> str:
+    """Where downloaded GeoPackages are kept.
+
+    Locally: next to the app, so they survive restarts. On a serverless host
+    the app folder is read-only (Vercel: /var/task, and the VERCEL variable is
+    not always visible at runtime), so test for writability instead of
+    guessing from the environment, and fall back to the temp folder.
+    """
+    import tempfile
+    candidates = [
+        os.environ.get("RESDOGS_CACHE_DIR"),
+        os.path.join(BASE_DIR, "data", "boundaries"),
+        os.path.join(tempfile.gettempdir() or "/tmp", "resdogs-boundaries"),
+    ]
+    for d in candidates:
+        if not d:
+            continue
+        try:
+            os.makedirs(d, exist_ok=True)
+            probe = os.path.join(d, f".write-test-{os.getpid()}")
+            with open(probe, "w") as fh:
+                fh.write("ok")
+            os.remove(probe)
+            return d
+        except OSError:
+            continue
+    return candidates[-1]
+
+
+GEOM_CACHE_DIR = _pick_cache_dir()
 R2_BASE = "https://pub-d823dd0101cc46d5987fa365053fb26e.r2.dev"
 
 # ── Data source: Real_Stat's tables (shared, authoritative) ─────────────────
