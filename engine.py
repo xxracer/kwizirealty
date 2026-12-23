@@ -1412,14 +1412,16 @@ DEFAULT_MARKET_HEALTH_DAYS = 90
 RENTAL_HEALTH_METRICS = {"Est. Rental Price", "Rental Price per Sqft", "Rental Days On Market"}
 
 
-def _rs_prop_sql(f: dict, rental: bool) -> str:
+def _rs_prop_sql(f: dict, rental: bool, price_col: str = '"Close Price"') -> str:
     """Real_Stat's _prop_sql on the raw table columns.
 
     Same rule as Real_Stat: a bound applies only when narrowed past its
     default, and it is a plain comparison (a row with NULL in that column is
     excluded). The price range is the sale range for sales and the rent range
-    for rentals. RESDOGS' extra list filters (property type, pool, city,
-    district, school names, lot size) apply the same way.
+    for rentals, applied to `price_col` ("Close Price" for closed rows,
+    "Original List Price" for active listings, which have no close price).
+    RESDOGS' extra list filters (property type, pool, city, district, school
+    names, lot size) apply the same way.
     """
     d = DEFAULT_FILTERS
     f = f or {}
@@ -1442,9 +1444,9 @@ def _rs_prop_sql(f: dict, rental: bool) -> str:
     _rng('("FB" + "HB")', "bathsMin", "bathsMax")
     _rng('"SF"', "sqftMin", "sqftMax")
     if rental:
-        _rng('"Close Price"', "rentMin", "rentMax")
+        _rng(price_col, "rentMin", "rentMax")
     else:
-        _rng('"Close Price"', "saleMin", "saleMax")
+        _rng(price_col, "saleMin", "saleMax")
     if _v("yearMin") > d["yearMin"]:
         cs.append(f'"YB" >= {_v("yearMin")} AND "YB" IS NOT NULL')
     if _v("yearMax") < d["yearMax"]:
@@ -1499,6 +1501,11 @@ def market_health(
     else:
         area = "1=1"
     pf = _rs_prop_sql(filters, rental)
+    # Active listings get the same filters, with the price range on the list
+    # price (owner, 2026-12-23): Days on Market and the listing count in
+    # Months of Inventory then describe the same homes as the closed-sale
+    # inputs, so a filter no longer inflates Months of Inventory.
+    active_pf = _rs_prop_sql(filters, rental, '"Original List Price"')
 
     e = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
     s = e - timedelta(days=days)
@@ -1518,12 +1525,8 @@ def market_health(
 
     # 1. Median CDOM of ACTIVE, unsold listings (Real_Stat: closed-sales DOM
     #    is survivorship-biased — it hides the stale unsold backlog).
-    #    The active listings (current_sales / current_rentals) are NOT
-    #    filtered (owner, 2026-12-23): the property filters apply to closed
-    #    sales and rentals only. (Real_Stat applies them here, and its price
-    #    filter then empties this input: active rows have no close price.)
     dom = _one(f'SELECT median("CDOM") AS v FROM {active_tbl} '
-               f'WHERE {area} AND "CDOM" IS NOT NULL')
+               f'WHERE {area} AND "CDOM" IS NOT NULL AND ({active_pf})')
     # 2. Median close / original list price (%).
     l2s = _one(f'SELECT median("Close Price" / NULLIF("Original List Price", 0) * 100) AS v '
                f'FROM {tbl} WHERE {area} AND "Close Price" IS NOT NULL '
@@ -1535,8 +1538,8 @@ def market_health(
     if cur_vol is not None and prev_vol is not None and prev_vol > 0:
         vol_trend = (cur_vol - prev_vol) / prev_vol * 100.0
     # 4. Months of inventory = active listings / average monthly closings.
-    #    Active listings unfiltered, as above (Real_Stat does the same here).
-    active = _one(f"SELECT count(*) AS v FROM {active_tbl} WHERE {area}")
+    #    Both counts use the same filters (active: on list price).
+    active = _one(f"SELECT count(*) AS v FROM {active_tbl} WHERE {area} AND ({active_pf})")
     months = max((e - s).days / 30.0, 1.0)
     moi = active / (cur_vol / months) if (active is not None and cur_vol) else None
 
