@@ -143,6 +143,8 @@ def map_page(request: Request):
         # same anchor the original analytics app uses. The UI shows the exact
         # range so "Last 12 months" can never be confused with "Calendar 2025".
         "referenceDate": engine.reference_date().strftime("%Y-%m-%d"),
+        # Start of "All data", so it shows its range like every other period.
+        "firstDate": (engine.first_date().strftime("%Y-%m-%d") if engine.first_date() else None),
     }
     return templates.TemplateResponse(
         request=request,

@@ -362,6 +362,12 @@
       start.setDate(start.getDate() - 30);
     } else if (key === '90d') {
       start.setDate(start.getDate() - 90);
+    } else if (key === 'ytd') {
+      start.setMonth(0, 1);                       // Jan 1 of the reference year
+    } else if (key === 'all') {
+      const first = B.firstDate ? new Date(`${B.firstDate}T00:00:00`) : null;
+      if (!first || isNaN(first.getTime())) return p.label;
+      start.setTime(first.getTime());             // the dataset's first sale
     } else {
       return p.label;
     }

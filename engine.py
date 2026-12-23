@@ -250,7 +250,7 @@ def _filter_sql(f: dict) -> tuple[str, list]:
     return " AND ".join(parts), []
 
 
-_ref_date = {"value": None, "at": 0.0}
+_ref_date = {"value": None, "first": None, "at": 0.0}
 _REF_DATE_TTL = 300.0       # same lifetime as the aggregate cache
 _REF_DATE_RETRY = 30.0      # after a failed lookup, try again this soon
 
@@ -271,12 +271,16 @@ def reference_date():
         return _ref_date["value"]
     try:
         rows = fd.sql_rows(
-            f"SELECT max(NULLIF(close_date,'')) AS mx FROM {SOURCE} "
-            "WHERE upload_session_id IS NULL",
+            f"SELECT min(NULLIF(close_date,'')) AS mn, max(NULLIF(close_date,'')) AS mx "
+            f"FROM {SOURCE} WHERE upload_session_id IS NULL",
             use_cache=False,
         )
-        raw = (rows[0] or {}).get("mx") if rows else None
-        _ref_date["value"] = _dt.strptime(str(raw)[:10], "%Y-%m-%d")
+        row = (rows[0] or {}) if rows else {}
+        _ref_date["value"] = _dt.strptime(str(row.get("mx"))[:10], "%Y-%m-%d")
+        try:
+            _ref_date["first"] = _dt.strptime(str(row.get("mn"))[:10], "%Y-%m-%d")
+        except ValueError:
+            _ref_date["first"] = None
         _ref_date["at"] = now
     except Exception as exc:  # noqa: BLE001
         print(f"[engine] reference date lookup failed: {exc}")
@@ -285,6 +289,12 @@ def reference_date():
         # Keep the last good date, but retry soon instead of in 5 minutes.
         _ref_date["at"] = now - _REF_DATE_TTL + _REF_DATE_RETRY
     return _ref_date["value"]
+
+
+def first_date():
+    """The dataset's first close date (start of "All data"), or None."""
+    reference_date()   # refreshes both dates together
+    return _ref_date["first"]
 
 
 def _period_sql(period: str) -> str:
