@@ -147,6 +147,10 @@
       zoom: 9.4,
       maxZoom: 18,
       maxBounds: [[-107.0, 25.7], [-93.3, 36.8]],
+      // One attribution box only: MapLibre adds its own by default, and the
+      // compact one below made the OpenStreetMap credit appear twice. The
+      // credit itself must stay (OpenStreetMap's licence and tile policy).
+      attributionControl: false,
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left');
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
