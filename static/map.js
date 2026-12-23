@@ -195,6 +195,7 @@
 
   function onHover(e) {
     if (state.tool !== 'select' || !e.features.length) return;
+    if (pointUnder(e)) { state.popup && state.popup.remove(); return; }
     const pid = polyIdOf(e.features[0]);
     const feat = state.features[pid];
     if (!feat) return;
@@ -214,6 +215,7 @@
   function onClickPolygon(e) {
     if (document.body.classList.contains('plan-locked')) return;
     if (state.tool !== 'select' || !e.features.length) return;
+    if (pointUnder(e)) return;
     const i = polyIdOf(e.features[0]);
     if (state.multiSelect) {
       if (state.selected.has(i)) state.selected.delete(i);
@@ -1244,14 +1246,171 @@
     });
   }
 
-  function initLayers() {
-    $('#layer-sales').addEventListener('click', () => $('#layer-sales').classList.toggle('on'));
-    $('#layer-rentals').addEventListener('click', () => $('#layer-rentals').classList.toggle('on'));
-    const flood = $('#layer-flood');
-    flood.addEventListener('click', () => {
-      flood.classList.toggle('on');
-      $('#flood-hint').hidden = !flood.classList.contains('on');
+  // ── Map Layers (Real_Stat's: Current Sales, Current Rentals, Flood Zones) ──
+  // The buttons used to only toggle their highlight; nothing was drawn.
+  const FLOOD_LEGEND = [            // Real_Stat FLOOD_ZONE_LEGEND
+    ['VE', 'Coastal high hazard', '#0a3d8f'],
+    ['AE', '1% annual chance (base flood)', '#2979c8'],
+    ['A', '1% annual chance', '#5ba3e0'],
+    ['AH', 'Shallow ponding', '#89c3f0'],
+    ['AO', 'Sheet flow', '#b8dcfa'],
+    ['X', '0.2% floodplain incl. levee protected area', '#facc15'],
+    ['X', 'Minimal flood hazard', '#f97316'],
+  ];
+  const FLOOD_OPACITY = 0.4;        // Real_Stat's default opacity
+  const LISTING_LAYERS = {
+    sale: { btn: '#layer-sales', layer: 'listings-sale', color: '#22c55e', stroke: '#166534', label: 'Current Sales' },
+    rent: { btn: '#layer-rentals', layer: 'listings-rent', color: '#f97316', stroke: '#9a3412', label: 'Current Rentals' },
+  };
+  const layerCounts = {};
+
+  function floodColor(kind) {
+    const zone = ['upcase', ['to-string', ['get', 'FLD_ZONE']]];
+    const subty = ['upcase', ['to-string', ['get', 'ZONE_SUBTY']]];
+    const is02 = ['in', subty, ['literal', ['0.2 PCT ANNUAL CHANCE FLOOD HAZARD']]];
+    const fill = kind === 'fill';
+    return ['case',
+      ['==', zone, 'VE'], fill ? '#0a3d8f' : '#06245a',
+      ['==', zone, 'AE'], fill ? '#2979c8' : '#1a5fa8',
+      ['==', zone, 'A'], fill ? '#5ba3e0' : '#2979c8',
+      ['==', zone, 'AH'], fill ? '#89c3f0' : '#5ba3e0',
+      ['==', zone, 'AO'], fill ? '#b8dcfa' : '#89c3f0',
+      ['all', ['==', zone, 'X'], is02], fill ? '#facc15' : '#b45309',
+      ['==', zone, 'X'], fill ? '#f97316' : '#c2410c',
+      'rgba(0,0,0,0)'];
+  }
+
+  function whenMapReady(fn) {
+    const map = state.map;
+    if (!map) return;
+    if (map.getLayer('areas-line')) fn(map);
+    else map.once('load', () => fn(map));
+  }
+
+  function ensureFloodLayer(map) {
+    if (map.getSource('flood')) return true;
+    if (!window.pmtiles) { toast('Flood zones could not load (map library missing).'); return false; }
+    if (!state.pmtilesReady) {
+      const protocol = new pmtiles.Protocol();
+      maplibregl.addProtocol('pmtiles', protocol.tile);
+      state.pmtilesReady = true;
+    }
+    // Real_Stat's flood.pmtiles on R2, read through our relay (no CORS on R2).
+    map.addSource('flood', {
+      type: 'vector',
+      url: `pmtiles://${location.origin}/api/tiles/flood.pmtiles`,
     });
+    // Between the area fill and the area outlines, so outlines stay visible.
+    map.addLayer({ id: 'flood-fill', type: 'fill', source: 'flood', 'source-layer': 'flood',
+      paint: { 'fill-color': floodColor('fill'), 'fill-opacity': FLOOD_OPACITY } }, 'areas-line');
+    map.addLayer({ id: 'flood-line', type: 'line', source: 'flood', 'source-layer': 'flood',
+      paint: { 'line-color': floodColor('line'), 'line-width': 0.5, 'line-opacity': FLOOD_OPACITY } }, 'areas-line');
+    return true;
+  }
+
+  async function ensureListingLayer(map, kind) {
+    const cfg = LISTING_LAYERS[kind];
+    if (map.getSource(cfg.layer)) return true;
+    const data = await api('/api/listings', new URLSearchParams({ kind }));
+    if (map.getSource(cfg.layer)) return true;          // a second click raced us
+    layerCounts[kind] = data.count || 0;
+    map.addSource(cfg.layer, {
+      type: 'geojson',
+      data: {
+        type: 'FeatureCollection',
+        features: (data.points || []).map((p) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [p[0], p[1]] },
+          properties: { price: p[2], addr: p[3] },
+        })),
+      },
+    });
+    map.addLayer({ id: cfg.layer, type: 'circle', source: cfg.layer,
+      paint: { 'circle-color': cfg.color, 'circle-radius': 4, 'circle-opacity': 0.75,
+        'circle-stroke-width': 0.8, 'circle-stroke-color': cfg.stroke } });
+    map.on('mousemove', cfg.layer, (e) => {
+      const f = e.features && e.features[0];
+      if (!f) return;
+      map.getCanvas().style.cursor = 'pointer';
+      const price = Number(f.properties.price || 0);
+      const html = `<div style="font-weight:600">${escapeHtml(f.properties.addr || 'Listing')}</div>
+        <div>${cfg.label.replace('Current ', '')} · List price ${price > 1 ? '$' + price.toLocaleString() + (kind === 'rent' ? '/mo' : '') : '—'}</div>`;
+      if (!state.pointPopup) state.pointPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
+      state.pointPopup.setLngLat(f.geometry.coordinates).setHTML(html).addTo(map);
+    });
+    map.on('mouseleave', cfg.layer, () => {
+      map.getCanvas().style.cursor = '';
+      if (state.pointPopup) state.pointPopup.remove();
+    });
+    return true;
+  }
+
+  /** Is a listing point under the cursor? Area hover/click stand back then. */
+  function pointUnder(e) {
+    const ids = Object.values(LISTING_LAYERS).map((c) => c.layer).filter((id) => state.map.getLayer(id));
+    return ids.length > 0 && state.map.queryRenderedFeatures(e.point, { layers: ids }).length > 0;
+  }
+
+  function renderLayerLegend() {
+    const el = $('#layer-legend');
+    if (!el) return;
+    const parts = [];
+    Object.entries(LISTING_LAYERS).forEach(([kind, cfg]) => {
+      if ($(cfg.btn).classList.contains('on') && layerCounts[kind] != null) {
+        parts.push(`<div class="ll-row"><span class="ll-dot" style="background:${cfg.color};border-color:${cfg.stroke}"></span>${cfg.label}<b>${layerCounts[kind].toLocaleString()}</b></div>`);
+      }
+    });
+    if ($('#layer-flood').classList.contains('on')) {
+      parts.push('<div class="ll-title">Flood zones</div>' + FLOOD_LEGEND.map(([code, label, color]) =>
+        `<div class="ll-row"><span class="ll-sw" style="background:${color}"></span><b class="ll-code">${code}</b>${label}</div>`).join(''));
+    }
+    el.innerHTML = parts.join('');
+    el.hidden = parts.length === 0;
+  }
+
+  async function toggleLayer(btn, show) {
+    const on = !btn.classList.contains('on');
+    if (on && btn.classList.contains('premium-locked')) { toast('Premium plan required'); return; }
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', String(on));
+    try {
+      await show(on);
+    } catch (err) {
+      btn.classList.remove('on');
+      btn.setAttribute('aria-pressed', 'false');
+      toast('Could not load this layer.');
+    }
+    renderLayerLegend();
+  }
+
+  function initLayers() {
+    Object.entries(LISTING_LAYERS).forEach(([kind, cfg]) => {
+      const btn = $(cfg.btn);
+      btn.addEventListener('click', () => toggleLayer(btn, (on) => new Promise((resolve, reject) => {
+        whenMapReady(async (map) => {
+          try {
+            if (on) {
+              btn.classList.add('loading');
+              await ensureListingLayer(map, kind);
+            }
+            if (map.getLayer(cfg.layer)) map.setLayoutProperty(cfg.layer, 'visibility', on ? 'visible' : 'none');
+            if (!on && state.pointPopup) state.pointPopup.remove();
+            resolve();
+          } catch (err) { reject(err); } finally { btn.classList.remove('loading'); }
+        });
+      })));
+    });
+    const flood = $('#layer-flood');
+    flood.addEventListener('click', () => toggleLayer(flood, (on) => new Promise((resolve, reject) => {
+      $('#flood-hint').hidden = !on;
+      whenMapReady((map) => {
+        if (on && !ensureFloodLayer(map)) { reject(new Error('pmtiles')); return; }
+        ['flood-fill', 'flood-line'].forEach((id) => {
+          if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+        });
+        resolve();
+      });
+    })));
   }
 
   // ── plan gating ───────────────────────────────────────────────────────────

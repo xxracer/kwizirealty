@@ -265,6 +265,69 @@ def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
     return Response(content=_gz.decompress(body), media_type="application/json")
 
 
+# ── map layers ───────────────────────────────────────────────────────────────
+_listing_bytes: dict[str, tuple[int, bytes]] = {}
+
+
+@app.get("/api/listings")
+def api_listings(request: Request, kind: str = "sale"):
+    """Active listings for the Current Sales / Current Rentals layers."""
+    import gzip as _gzip
+
+    if kind not in engine.LISTING_TABLES:
+        return JSONResponse({"error": "kind must be sale or rent"}, status_code=400)
+    raw = engine.current_listings(kind)
+    hit = _listing_bytes.get(kind)
+    if hit is None or hit[0] != id(raw):
+        hit = (id(raw), _gzip.compress(json.dumps(raw, separators=(",", ":")).encode("utf-8"), 6))
+        _listing_bytes[kind] = hit
+    if "gzip" in (request.headers.get("accept-encoding") or ""):
+        return Response(content=hit[1], media_type="application/json",
+                        headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding",
+                                 "Cache-Control": "public, max-age=300"})
+    return Response(content=_gzip.decompress(hit[1]), media_type="application/json")
+
+
+# Real_Stat's vector tiles on R2. The browser cannot read them directly (the
+# bucket sends no CORS headers for this site), so ranged reads are relayed.
+_TILE_FILES = {"flood.pmtiles"}
+
+
+@app.get("/api/tiles/{name}")
+def api_tiles(name: str, request: Request):
+    import urllib.error
+    import urllib.request
+
+    if name not in _TILE_FILES:
+        return Response(status_code=404)
+    headers = {"User-Agent": "kwizi-resdogs"}
+    rng = request.headers.get("range")
+    if rng:
+        headers["Range"] = rng
+    req = urllib.request.Request(f"{engine.R2_BASE}/{name}", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read()
+            status = r.status
+            src = r.headers
+    except urllib.error.HTTPError as exc:
+        return Response(status_code=exc.code)
+    except Exception:  # noqa: BLE001
+        return Response(status_code=502)
+    out = {
+        "Accept-Ranges": "bytes",
+        # PMTiles reads byte ranges: the response must not be re-compressed
+        # (the gzip middleware skips responses that declare an encoding).
+        "Content-Encoding": "identity",
+        "Cache-Control": "public, max-age=3600",
+    }
+    for h in ("Content-Range", "ETag", "Last-Modified"):
+        if src.get(h):
+            out[h] = src.get(h)
+    return Response(content=body, status_code=status,
+                    media_type="application/octet-stream", headers=out)
+
+
 # ── report ───────────────────────────────────────────────────────────────────
 
 @app.get("/api/report")

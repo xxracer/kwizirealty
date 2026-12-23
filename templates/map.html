@@ -354,14 +354,14 @@
             </button>
             <button class="layer-btn" id="layer-rentals">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/></svg>
-              <span>Est. Rentals</span>
+              <span>Current Rentals</span>
             </button>
             <button class="layer-btn" id="layer-flood">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
               <span>Flood Zones</span>
             </button>
             <p id="flood-hint" style="font-size:10px;color:#6b7280;line-height:1.5;padding:0 .25rem" hidden>
-              Flood Hazard Areas via FEMA NFHL. Zoom in to city level for the zones to render.
+              FEMA flood hazard zones (same file as Real_Stat). Shown from zoom level 8.
             </p>
           </div>
         </div>
@@ -394,6 +394,7 @@
 
             <div class="map-host">
               <div id="map"></div>
+              <div class="layer-legend" id="layer-legend" hidden></div>
 
               <div class="map-tools">
                 <div class="tool-wrap">
@@ -593,6 +594,7 @@
 
 <script>window.RESDOGS = {{ bootstrap|tojson }};</script>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
 <script type="module" src="/static/account.js?v={{ v }}"></script>
 <script src="/static/map.js?v={{ v }}"></script>
 </body>
