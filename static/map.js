@@ -24,6 +24,7 @@
     multiSelect: false,
     draft: JSON.parse(JSON.stringify(B.defaultFilters)),
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
+    healthDays: 90,              // Market Health window (Real_Stat default)
     scaleOn: true,               // colour by value by default (solid blue said little)
     autoScale: true,
     customMetric: null,          // the metric a dragged (custom) range belongs to
@@ -559,6 +560,7 @@
     params.set('boundary', state.boundary);
     params.set('metric', state.metric);
     params.set('selected', selectedIds().join('|'));
+    params.set('healthDays', String(state.healthDays));
     const data = await api('/api/report', params);
     renderQuickStats(data.stats);
     renderMarketHealth(data.marketHealth);
@@ -599,21 +601,41 @@
     $$('#quick-stats .tile[data-metric]').forEach((el) => el.addEventListener('click', () => setMetric(el.dataset.metric)));
   }
 
+  /** Market Health — Real_Stat's model: last N days (30/60/90/180) before
+   *  the last close date, whatever the report's period; sale or rental model
+   *  by the metric on the map. */
+  const HEALTH_DAYS = [30, 60, 90, 180];
+
+  function healthDaysSelect() {
+    return `<label class="health-days">Period
+      <select data-health-days aria-label="Market Health period">
+        ${HEALTH_DAYS.map((d) => `<option value="${d}"${d === state.healthDays ? ' selected' : ''}>Last ${d} days</option>`).join('')}
+      </select></label>`;
+  }
+
   function renderMarketHealth(h) {
     if (!h) {
-      $('#market-health').innerHTML = '<div class="empty-state">Select one or more areas to calculate market health.</div>';
+      $('#market-health').innerHTML = `${healthDaysSelect()}
+        <div class="empty-state">Not enough data to calculate market health for this selection.</div>`;
       return;
     }
+    const rental = h.marketType === 'rental';
     const pct = Math.max(0, Math.min(100, h.score));
     const r = 70, circ = Math.PI * r;
     const offset = circ - (pct / 100) * circ;
+    const fmtDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const sc = (k) => (h.metrics && h.metrics[k] != null ? `<div class="sc">score ${Math.round(h.metrics[k])}</div>` : '');
     const rows = [
-      ['Months Inv.', h.moi != null ? h.moi.toFixed(1) : null],
-      ['Days on Mkt.', h.dom != null ? Math.round(h.dom) + 'd' : null],
-      ['List/Sale %', h.l2s != null ? h.l2s.toFixed(1) + '%' : null],
-      ['Volume Trend', h.volumeTrend != null ? (h.volumeTrend >= 0 ? '+' : '') + h.volumeTrend.toFixed(1) + '%' : null],
+      ['Months Inv.', h.moi != null ? `${h.moi.toFixed(1)} mo` : null, 'Months of Inventory'],
+      ['Days on Mkt.', h.dom != null ? `${Math.round(h.dom)}d` : null, 'Days on Market'],
+      [rental ? 'List/Lease %' : 'List/Sale %', h.l2s != null ? `${h.l2s.toFixed(1)}%` : null, h.ratioKey],
+      ['Volume Trend', h.volumeTrend != null ? `${h.volumeTrend >= 0 ? '+' : ''}${h.volumeTrend.toFixed(1)}% YoY` : null, 'Volume Trend'],
     ].filter((r2) => r2[1] !== null);
     $('#market-health').innerHTML = `
+      ${healthDaysSelect()}
+      <div class="health-sub" title="Always the last ${h.days} days before the latest close date, regardless of the report's Time Period.">
+        ${rental ? 'Rental' : 'Sale'} market · ${fmtDay(h.start)} – ${fmtDay(h.end)}
+      </div>
       <div class="gauge-wrap">
         <svg viewBox="0 0 180 100" style="width:11rem;height:6rem">
           <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="#ffffff12" stroke-width="12" stroke-linecap="round"/>
@@ -621,12 +643,31 @@
                 stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="${offset}"/>
         </svg>
         <div class="gauge-val" style="color:${h.color}">${pct.toFixed(0)}</div>
-        <div class="gauge-label" style="color:${h.color}">${h.label}</div>
-        <div class="gauge-scale"><span>Buyer's</span><span>Neutral</span><span>Seller's</span></div>
+        <div class="gauge-label" style="color:${h.color}">${escapeHtml(h.label)}</div>
+        <div class="gauge-scale"><span>${rental ? "Renter's" : "Buyer's"}</span><span>Neutral</span><span>${rental ? "Landlord's" : "Seller's"}</span></div>
       </div>
       <div class="stat-grid">
-        ${rows.map(([k, v]) => `<div class="stat-tile"><div class="k">${k}</div><div class="v" ${k === 'Volume Trend' ? `style="color:${(h.volumeTrend || 0) >= 0 ? '#34d399' : '#fb7185'}"` : ''}>${v}</div></div>`).join('')}
+        ${rows.map(([k, v, key]) => `<div class="stat-tile"><div class="k">${k}</div><div class="v" ${k === 'Volume Trend' ? `style="color:${(h.volumeTrend || 0) >= 0 ? '#34d399' : '#fb7185'}"` : ''}>${v}</div>${sc(key)}</div>`).join('')}
       </div>`;
+  }
+
+  /** Changing the Market Health period refreshes only that card. */
+  async function setHealthDays(days) {
+    const d = Number(days);
+    if (!HEALTH_DAYS.includes(d) || d === state.healthDays) return;
+    state.healthDays = d;
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('metric', state.metric);
+    params.set('selected', selectedIds().join('|'));
+    params.set('healthDays', String(d));
+    try {
+      const data = await api('/api/market-health', params);
+      renderMarketHealth(data.marketHealth);
+      refreshMapWindows();
+    } catch (err) {
+      toast('Could not update Market Health.');
+    }
   }
 
   function renderSalesTaxRent(s) {
@@ -1022,6 +1063,13 @@
     state.customMetric = null;
     const auto = $('#auto-scale');
     if (auto) auto.checked = true;
+  }
+
+  function initMarketHealth() {
+    const host = $('#market-health');
+    if (host) host.addEventListener('change', (e) => {
+      if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
+    });
   }
 
   function initScale() {
@@ -1759,6 +1807,9 @@
       const pidEl = e.target.closest('[data-pid]');
       if (pidEl) selectPoly(Number(pidEl.dataset.pid));
     });
+    body.addEventListener('change', (e) => {
+      if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
+    });
     win.append(head, body);
     fillWindowBody(win, card);
     makeWindowDraggable(win, head);
@@ -1940,6 +1991,7 @@
     initBoundary();
     initRanges();
     initScale();
+    initMarketHealth();
     initMapTools();
     initSidebar();
     initSearch();
