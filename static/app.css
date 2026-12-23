@@ -309,6 +309,16 @@ select[multiple] option { padding: .2rem .3rem; white-space: nowrap; overflow: h
   transition: background .2s, color .2s, border-color .2s;
 }
 .layer-btn:hover { background: rgba(255,255,255,.1); }
+.layer-btn.loading { opacity: .6; cursor: progress; }
+.layer-legend { position: absolute; left: 12px; bottom: 28px; z-index: 15; max-width: 290px;
+  background: rgba(17,24,39,.92); border: 1px solid rgba(255,255,255,.12); border-radius: .6rem;
+  padding: .5rem .65rem; font-size: 11px; color: #d1d5db; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.layer-legend .ll-title { font-weight: 700; color: #fff; margin: .35rem 0 .2rem; }
+.layer-legend .ll-row { display: flex; align-items: center; gap: .4rem; line-height: 1.6; }
+.layer-legend .ll-row b { margin-left: auto; color: #fff; }
+.layer-legend .ll-row b.ll-code { margin-left: 0; min-width: 1.4rem; }
+.layer-legend .ll-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid; flex: none; }
+.layer-legend .ll-sw { width: 14px; height: 10px; border-radius: 2px; flex: none; opacity: .85; }
 .layer-btn.on { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.2); color: #fff; }
 
 .reset-btn {

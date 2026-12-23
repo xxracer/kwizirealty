@@ -1066,12 +1066,40 @@ def _cache_get(key: str):
         return None
 
 
+# ── current listings (Map Layers) ────────────────────────────────────────────
+# Real_Stat's load_current_sale_points / load_current_rent_points: every active
+# listing with coordinates, its original list price and address. Not filtered
+# (owner, 2026-12-23). Cached until the data version changes.
+LISTING_TABLES = {"sale": "current_sales", "rent": "current_rentals"}
+_listings_cache: dict[str, tuple[float, dict]] = {}
+
+
+def current_listings(kind: str) -> dict:
+    """{"kind", "count", "points": [[lng, lat, list_price, address], ...]}."""
+    table = LISTING_TABLES[kind]
+    ttl = md_data.cache_ttl(CACHE_TTL)
+    hit = _listings_cache.get(kind)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    rows = fd.sql_rows(
+        f'SELECT "Longitude" AS x, "Latitude" AS y, "Original List Price" AS p, "Address" AS a '
+        f'FROM {table} WHERE "Latitude" IS NOT NULL AND "Longitude" IS NOT NULL',
+        use_cache=False,
+    )
+    points = [[round(float(r["x"]), 6), round(float(r["y"]), 6),
+               int(r["p"]) if r["p"] is not None else 0, r["a"] or ""] for r in rows]
+    payload = {"kind": kind, "count": len(points), "points": points}
+    _listings_cache[kind] = (time.time(), payload)
+    return payload
+
+
 def _reset_data_caches():
     """New data version published by monthly_update.py: forget everything
     computed from the old tables (aggregates and the rolling-window anchor)."""
     with _cache_lock:
         _agg_cache.clear()
     _ref_date["at"] = 0.0
+    _listings_cache.clear()
 
 
 md_data.on_data_version_change(_reset_data_caches)
