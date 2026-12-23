@@ -1359,75 +1359,189 @@ def area_stats(
     }
 
 
+# ── Market Health (identical to Real_Stat.py get_market_health) ─────────────
+# Real_Stat scores four inputs 0–100 and takes a weighted average:
+#   Months of Inventory 30% · Days on Market 40% · List-to-Sale 20% · Volume 10%
+# over the last N days (30/60/90/180, default 90) ending on the dataset's last
+# close date, regardless of the report's own period. It reads the raw shared
+# tables (closed `sales`/`rentals`, active `current_sales`/`current_rentals`)
+# and switches to the rental model when a rental metric is on the map.
+MARKET_HEALTH_DAYS = (30, 60, 90, 180)
+DEFAULT_MARKET_HEALTH_DAYS = 90
+# Real_Stat's RENTAL_METRICS ("Rental Price", "Median Rental Price per
+# sq.ft.", "Rent Days On Market") under RESDOGS' metric keys.
+RENTAL_HEALTH_METRICS = {"Est. Rental Price", "Rental Price per Sqft", "Rental Days On Market"}
+
+
+def _rs_prop_sql(f: dict, rental: bool) -> str:
+    """Real_Stat's _prop_sql on the raw table columns.
+
+    Same rule as Real_Stat: a bound applies only when narrowed past its
+    default, and it is a plain comparison (a row with NULL in that column is
+    excluded). The price range is the sale range for sales and the rent range
+    for rentals. RESDOGS' extra list filters (property type, pool, city,
+    district, school names, lot size) apply the same way.
+    """
+    d = DEFAULT_FILTERS
+    f = f or {}
+
+    def _v(key):
+        try:
+            return float(f.get(key)) if f.get(key) is not None else float(d[key])
+        except (TypeError, ValueError):
+            return float(d[key])
+
+    cs = []
+
+    def _rng(expr, lo_key, hi_key):
+        if _v(lo_key) > d[lo_key]:
+            cs.append(f"{expr} >= {_v(lo_key)}")
+        if _v(hi_key) < d[hi_key]:
+            cs.append(f"{expr} <= {_v(hi_key)}")
+
+    _rng('"BR"', "bedsMin", "bedsMax")
+    _rng('("FB" + "HB")', "bathsMin", "bathsMax")
+    _rng('"SF"', "sqftMin", "sqftMax")
+    if rental:
+        _rng('"Close Price"', "rentMin", "rentMax")
+    else:
+        _rng('"Close Price"', "saleMin", "saleMax")
+    if _v("yearMin") > d["yearMin"]:
+        cs.append(f'"YB" >= {_v("yearMin")} AND "YB" IS NOT NULL')
+    if _v("yearMax") < d["yearMax"]:
+        cs.append(f'"YB" <= {_v("yearMax")} AND "YB" IS NOT NULL')
+    _rng('"Lot Size"', "lotSizeMin", "lotSizeMax")
+
+    def _in(col, key):
+        vals = f.get(key) or []
+        if vals:
+            cs.append(f'"{col}" IN (' + ", ".join(_sql_escape(v) for v in vals) + ")")
+
+    _in("Property Type", "propertyTypes")
+    _in("City/Location", "cities")
+    _in("School District", "schoolDistricts")
+    _in("School Elementary", "elementary")
+    _in("School Middle", "middle")
+    _in("School High", "highschools")
+    pool = f.get("pool", "any")
+    if pool == "yes":
+        cs.append('"Pool Private" IS TRUE')
+    elif pool == "no":
+        cs.append('"Pool Private" IS NOT TRUE')
+    return " AND ".join(f"({c})" for c in cs) if cs else "1=1"
+
+
 def market_health(
     filters: dict,
-    period: str,
     boundary: str,
     selected_ids: list[int] | None = None,
-) -> dict:
-    """Months of inventory, DOM, list-to-sale and volume trend.
+    metric: str | None = None,
+    days: int = DEFAULT_MARKET_HEALTH_DAYS,
+) -> dict | None:
+    """Market Health exactly as Real_Stat.py computes it.
 
-    Same four tiles as the reference report. MOI is active for-sale rows
-    (no close date) over the average monthly closings of the last year.
+    `selected_ids` None = every area (the report with nothing selected;
+    Real_Stat always has a selection). [] or nothing in range → None.
     """
-    where, _ = _filter_sql(filters)
+    from datetime import timedelta
+
+    if selected_ids is not None and not selected_ids:
+        return None
+    days = int(days) if int(days or 0) in MARKET_HEALTH_DAYS else DEFAULT_MARKET_HEALTH_DAYS
+    rental = metric in RENTAL_HEALTH_METRICS
+    tbl, active_tbl = ("rentals", "current_rentals") if rental else ("sales", "current_sales")
+
     col = _group_col(boundary)
-    sel = _selection_sql(col, selected_ids)
+    if col and selected_ids is not None:
+        ids = ",".join(str(int(p)) for p in selected_ids)
+        area = f"{col} IN ({ids})"
+    elif selected_ids is not None:
+        return None          # a boundary without poly_id columns
+    else:
+        area = "1=1"
+    pf = _rs_prop_sql(filters, rental)
 
-    now = int(__import__("time").time() * 1000)
-    year = 365 * 86400000
-    sql = (
-        "SELECT "
-        "count(*) FILTER (WHERE coalesce(listing_type,'sale') NOT IN ('rent','tax') "
-        "  AND close_date_ts IS NULL)::int AS active, "
-        "count(*) FILTER (WHERE coalesce(listing_type,'sale') NOT IN ('rent','tax') "
-        f"  AND close_date_ts >= {now - year})::int AS sold_12m, "
-        f"sum(close_price) FILTER (WHERE coalesce(listing_type,'sale') NOT IN ('rent','tax') AND close_date_ts >= {now - year}) AS vol_now, "
-        f"sum(close_price) FILTER (WHERE coalesce(listing_type,'sale') NOT IN ('rent','tax') AND close_date_ts >= {now - 2 * year} AND close_date_ts < {now - year}) AS vol_prev, "
-        "percentile_cont(0.5) WITHIN GROUP (ORDER BY "
-        "  CASE WHEN list_price > 0 THEN close_price * 100.0 / list_price END) "
-        "  FILTER (WHERE close_date_ts >= " + str(now - year) + ") AS l2s, "
-        "avg(coalesce(nullif(cdom, 0), dom)) FILTER (WHERE coalesce(listing_type,'sale') NOT IN ('rent','tax') "
-        f"  AND close_date_ts >= {now - year}) AS dom "
-        f"FROM {SOURCE} WHERE {where}{sel}"
-    )
-    rows = fd.sql_rows(sql)
-    r = rows[0] if rows else {}
-    active = int(r.get("active") or 0)
-    sold_12m = int(r.get("sold_12m") or 0)
-    # No active-listing rows in the table → no inventory figure. Do not show
-    # a fake 0.0; the report hides the tile when the value is null.
-    mois = (active / (sold_12m / 12.0)) if (active > 0 and sold_12m) else None
-    dom = _num(r.get("dom"))
-    l2s = _num(r.get("l2s"))
-    vol_now = _num(r.get("vol_now")) or 0.0
-    vol_prev = _num(r.get("vol_prev")) or 0.0
-    trend = ((vol_now - vol_prev) / vol_prev * 100.0) if vol_prev else None
+    e = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
+    s = e - timedelta(days=days)
+    s_prev, e_prev = s - timedelta(days=365), e - timedelta(days=365)
 
-    # The reference score: DOM (lower is hotter) + list-to-sale (higher is hotter).
-    score = 50.0
+    def _dates(a, b):
+        return f"\"Close Date\" >= '{a.date()}' AND \"Close Date\" <= '{b.date()}'"
+
+    def _one(sql):
+        try:
+            rows = fd.sql_rows(" ".join(sql.split()))
+            v = (rows[0] or {}).get("v") if rows else None
+            return float(v) if v is not None else None
+        except Exception as exc:  # noqa: BLE001 - Real_Stat treats a failed input as missing
+            print(f"[engine] market health query failed: {exc}")
+            return None
+
+    # 1. Median CDOM of ACTIVE, unsold listings (Real_Stat: closed-sales DOM
+    #    is survivorship-biased — it hides the stale unsold backlog).
+    dom = _one(f'SELECT median("CDOM") AS v FROM {active_tbl} '
+               f'WHERE {area} AND "CDOM" IS NOT NULL AND ({pf})')
+    # 2. Median close / original list price (%).
+    l2s = _one(f'SELECT median("Close Price" / NULLIF("Original List Price", 0) * 100) AS v '
+               f'FROM {tbl} WHERE {area} AND "Close Price" IS NOT NULL '
+               f'AND "Original List Price" > 0 AND ({_dates(s, e)}) AND ({pf})')
+    # 3. Volume trend: closed count vs the same window a year earlier.
+    cur_vol = _one(f'SELECT count(*) AS v FROM {tbl} WHERE {area} AND ({_dates(s, e)}) AND ({pf})')
+    prev_vol = _one(f'SELECT count(*) AS v FROM {tbl} WHERE {area} AND ({_dates(s_prev, e_prev)}) AND ({pf})')
+    vol_trend = None
+    if cur_vol is not None and prev_vol is not None and prev_vol > 0:
+        vol_trend = (cur_vol - prev_vol) / prev_vol * 100.0
+    # 4. Months of inventory = active listings / average monthly closings.
+    #    (Real_Stat counts active listings without the property filters.)
+    active = _one(f"SELECT count(*) AS v FROM {active_tbl} WHERE {area}")
+    months = max((e - s).days / 30.0, 1.0)
+    moi = active / (cur_vol / months) if (active is not None and cur_vol) else None
+
+    def _clamp(v, lo, hi):
+        return max(0.0, min(100.0, (v - lo) / (hi - lo) * 100.0))
+
+    ratio_key = "List-to-Lease Ratio" if rental else "List-to-Sale Ratio"
+    scores, weights = {}, {}
+    if moi is not None:
+        scores["Months of Inventory"] = _clamp(3.0 - moi, 0.0, 2.5) if rental else _clamp(7.0 - moi, 0.0, 5.0)
+        weights["Months of Inventory"] = 0.30
     if dom is not None:
-        score += max(-25.0, min(25.0, (90.0 - dom) / 90.0 * 25.0))
+        scores["Days on Market"] = _clamp(60.0 - dom, 0.0, 50.0) if rental else _clamp(90.0 - dom, 0.0, 70.0)
+        weights["Days on Market"] = 0.40
     if l2s is not None:
-        score += max(-25.0, min(25.0, (l2s - 95.0) / 10.0 * 25.0))
-    score = max(0.0, min(100.0, score))
+        scores[ratio_key] = _clamp(l2s - 95.0, 0.0, 6.0) if rental else _clamp(l2s - 94.0, 0.0, 8.0)
+        weights[ratio_key] = 0.20
+    if vol_trend is not None:
+        scores["Volume Trend"] = _clamp(vol_trend + 20.0, 0.0, 40.0)
+        weights["Volume Trend"] = 0.10
+    if not scores:
+        return None
+
+    total_w = sum(weights.values())
+    score = sum(scores[k] * weights[k] / total_w for k in scores)
     if score >= 65:
-        label, color = "Seller's Market", "#ef4444"
+        label, color = ("Landlord's Market" if rental else "Seller's Market"), "#ef4444"
     elif score >= 35:
         label, color = "Neutral Market", "#f59e0b"
     else:
-        label, color = "Buyer's Market", "#3b82f6"
+        label, color = ("Renter's Market" if rental else "Buyer's Market"), "#3b82f6"
 
     return {
-        "score": score,
+        "score": round(score, 1),
         "label": label,
         "color": color,
-        "moi": mois,
+        "marketType": "rental" if rental else "sale",
+        "days": days,
+        "start": s.strftime("%Y-%m-%d"),
+        "end": e.strftime("%Y-%m-%d"),
+        "metrics": {k: round(v, 1) for k, v in scores.items()},
+        "ratioKey": ratio_key,
+        "moi": moi,
         "dom": dom,
         "l2s": l2s,
-        "volumeTrend": trend,
-        "active": active,
-        "sold12m": sold_12m,
+        "volumeTrend": vol_trend,
+        "active": int(active) if active is not None else None,
+        "closed": int(cur_vol) if cur_vol is not None else None,
     }
 
 

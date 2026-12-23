@@ -657,6 +657,10 @@ body.ads-top.ads-bottom .map-card { height: calc(100vh - 362px); }
 .gauge-wrap { display: flex; flex-direction: column; align-items: center; }
 .gauge-val { font-size: 1.5rem; font-weight: 700; text-align: center; margin-top: -1.25rem; }
 .gauge-label { font-size: .875rem; font-weight: 700; margin-top: .25rem; text-align: center; }
+.health-days { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; font-size: 10px; color: #6b7280; text-transform: uppercase; font-weight: 700; }
+.health-days select { background: var(--tile); color: #e5e7eb; border: 1px solid rgba(255,255,255,.12); border-radius: .375rem; padding: .15rem .35rem; font-size: 11px; text-transform: none; font-weight: 500; }
+.health-sub { text-align: center; font-size: 11px; color: #9ca3af; margin: .35rem 0 .1rem; }
+.stat-tile .sc { color: #6b7280; font-size: 10px; margin-top: .1rem; }
 .gauge-scale { display: flex; justify-content: space-between; width: 10rem; font-size: 10px; color: #6b7280; margin-top: .25rem; }
 
 .empty-state { color: #6b7280; text-align: center; font-size: .75rem; padding: 1rem 0; }

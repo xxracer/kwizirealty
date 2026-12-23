@@ -267,6 +267,31 @@ def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
 
 # ── report ───────────────────────────────────────────────────────────────────
 
+def _health_days(q) -> int:
+    try:
+        days = int(q.get("healthDays") or engine.DEFAULT_MARKET_HEALTH_DAYS)
+    except (TypeError, ValueError):
+        days = engine.DEFAULT_MARKET_HEALTH_DAYS
+    return days if days in engine.MARKET_HEALTH_DAYS else engine.DEFAULT_MARKET_HEALTH_DAYS
+
+
+@app.get("/api/market-health")
+def api_market_health(
+    request: Request,
+    boundary: str = DEFAULT_BOUNDARY,
+    metric: str = DEFAULT_METRIC,
+):
+    """Just the Market Health card (its own period selector refreshes only it)."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
+    poly_ids = _selected_from_query(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    return JSONResponse({"marketHealth": engine.market_health(
+        filters, boundary, selection, metric, _health_days(q))})
+
+
 @app.get("/api/report")
 def api_report(
     request: Request,
@@ -293,7 +318,10 @@ def api_report(
         f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
         f_series = pool.submit(engine.time_series, metric, filters, period, boundary, selection)
         f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
-        f_health = pool.submit(engine.market_health, filters, period, boundary, selection)
+        # Market Health has its own window (last N days, as in Real_Stat),
+        # independent of the report's period.
+        f_health = pool.submit(engine.market_health, filters, boundary, selection, metric,
+                               _health_days(q))
         # The forecast always uses the FULL uploaded history (a 5-year trend
         # cannot be fitted on a single month), and the grouped bars show every
         # month of every uploaded year.
