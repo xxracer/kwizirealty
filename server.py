@@ -357,6 +357,27 @@ def api_market_health(
         filters, boundary, selection, metric, _health_days(q))})
 
 
+@app.get("/api/forecast")
+def api_forecast(
+    request: Request,
+    boundary: str = DEFAULT_BOUNDARY,
+    metric: str = DEFAULT_METRIC,
+    period: str = DEFAULT_PERIOD,
+):
+    """Forecast (next 5 years): Real_Stat's Prophet model for the selection.
+
+    Separate from /api/report because a Prophet fit takes a second or two;
+    the rest of the report should not wait for it.
+    """
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
+    poly_ids = _selected_from_query(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    return JSONResponse(engine.prophet_forecast(metric, filters, period, boundary, selection))
+
+
 @app.get("/api/report")
 def api_report(
     request: Request,

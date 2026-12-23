@@ -667,6 +667,12 @@ body.ads-top.ads-bottom .map-card { height: calc(100vh - 362px); }
 .gauge-wrap { display: flex; flex-direction: column; align-items: center; }
 .gauge-val { font-size: 1.5rem; font-weight: 700; text-align: center; margin-top: -1.25rem; }
 .gauge-label { font-size: .875rem; font-weight: 700; margin-top: .25rem; text-align: center; }
+.pf-legend { display: flex; flex-wrap: wrap; gap: .9rem; font-size: 11px; color: #9ca3af; margin-bottom: .4rem; }
+.pf-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.pf-sw { display: inline-block; width: 16px; height: 10px; border-radius: 2px; border: 1px solid #a78bfa66; }
+.pf-ln { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+.pf-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #9ca3af; opacity: .7; }
+.pf-stats { margin-top: .6rem; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .health-days { display: flex; align-items: center; justify-content: flex-end; gap: .4rem; font-size: 10px; color: #6b7280; text-transform: uppercase; font-weight: 700; }
 .health-days select { background: var(--tile); color: #e5e7eb; border: 1px solid rgba(255,255,255,.12); border-radius: .375rem; padding: .15rem .35rem; font-size: 11px; text-transform: none; font-weight: 500; }
 .health-sub { text-align: center; font-size: 11px; color: #9ca3af; margin: .35rem 0 .1rem; }

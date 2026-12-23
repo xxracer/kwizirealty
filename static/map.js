@@ -575,6 +575,7 @@
     renderTopAreas(data.topAreas);
     renderYearBuilt(data.yearBuilt);
     renderForecast(data.forecast, data.monthly);
+    loadProphetForecast();
     $('#report-rows').textContent = `${Number(data.stats.count || 0).toLocaleString()} rows`;
     $('#report-sel').textContent = state.selected.size
       ? `${state.selected.size} area${state.selected.size === 1 ? '' : 's'} selected`
@@ -812,7 +813,8 @@
       </div>`).join('') + '</div>';
   }
 
-  /** 5-Year Forecast — the old app's card, fitted on the uploaded periods. */
+  /** Month-to-Month Comparison (was "5-Year Forecast": it never forecast —
+   *  it compares the months of each year). The real forecast is below. */
   const FC_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const FC_COLORS = ['#2c7be5','#f59e0b','#10b981','#fb923c','#a855f7','#eab308','#0ea5e9','#f472b6','#84cc16','#ec4899','#8b5cf6','#facc15'];
   let fcHiddenMonths = new Set();
@@ -891,7 +893,92 @@
     }));
   }
 
-  /** Clicking a year in the Forecast bars filters the report to that year. */
+  /** Forecast (next 5 years) — Real_Stat's Prophet model, fitted on the
+   *  selection's median per period over the report's Time Period. Loaded
+   *  after the rest of the report (a fit takes a second or two). */
+  let forecastSeq = 0;
+
+  async function loadProphetForecast() {
+    const host = $('#prophet-forecast');
+    if (!host) return;
+    const seq = ++forecastSeq;
+    host.innerHTML = '<div class="empty-state">Computing the forecast…</div>';
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('metric', state.metric);
+    params.set('selected', selectedIds().join('|'));
+    let data;
+    try {
+      data = await api('/api/forecast', params);
+    } catch (err) {
+      data = { status: 'error', message: 'The forecast could not be loaded.' };
+    }
+    if (seq !== forecastSeq) return;          // a newer report replaced this one
+    renderProphetForecast(data);
+    refreshMapWindows();
+  }
+
+  function renderProphetForecast(d) {
+    const host = $('#prophet-forecast');
+    if (!d || d.status !== 'ok') {
+      host.innerHTML = `<div class="empty-state">${escapeHtml((d && d.message) || 'Not enough data.')}</div>`;
+      return;
+    }
+    const fitted = d.fitted || [], future = d.forecast || [];
+    const all = fitted.concat(future);
+    const W = 1200, H = 260, pl = 64, pr = 14, pt = 14, pb = 30;
+    const t = (p) => new Date(`${p}T00:00:00`).getTime();
+    const t0 = t(all[0].period), t1 = t(all[all.length - 1].period);
+    const vals = all.flatMap((r) => [r.lo, r.hi, r.yhat]).concat((d.actual || []).map((a) => a.value));
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (hi <= lo) hi = lo + 1;
+    const pad = (hi - lo) * 0.06; lo = Math.max(0, lo - pad); hi += pad;
+    const x = (p) => pl + ((t(p) - t0) / Math.max(1, t1 - t0)) * (W - pl - pr);
+    const y = (v) => pt + (1 - (v - lo) / (hi - lo)) * (H - pt - pb);
+    const line = (rows) => rows.map((r, i) => `${i ? 'L' : 'M'}${x(r.period).toFixed(1)},${y(r.yhat).toFixed(1)}`).join('');
+    const band = all.map((r, i) => `${i ? 'L' : 'M'}${x(r.period).toFixed(1)},${y(r.hi).toFixed(1)}`).join('')
+      + all.slice().reverse().map((r) => `L${x(r.period).toFixed(1)},${y(r.lo).toFixed(1)}`).join('') + 'Z';
+    // Join the forecast to the last fitted point so the line is continuous.
+    const futureLine = fitted.length ? [fitted[fitted.length - 1]].concat(future) : future;
+    const grid = [0, 0.25, 0.5, 0.75, 1].map((f) => {
+      const v = lo + (hi - lo) * f;
+      return `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#ffffff14"/>`
+        + `<text x="${pl - 6}" y="${(y(v) + 3).toFixed(1)}" fill="#6b7280" font-size="11" text-anchor="end">${formatValue(state.metric, v)}</text>`;
+    }).join('');
+    const y0 = new Date(t0).getFullYear(), y1 = new Date(t1).getFullYear();
+    const years = [];
+    for (let yr = y0 + 1; yr <= y1; yr++) years.push(yr);
+    const xlabels = years.map((yr) => `<line x1="${x(`${yr}-01-01`).toFixed(1)}" x2="${x(`${yr}-01-01`).toFixed(1)}" y1="${pt}" y2="${H - pb}" stroke="#ffffff0d"/>`
+      + `<text x="${x(`${yr}-01-01`).toFixed(1)}" y="${H - 10}" fill="#9ca3af" font-size="11" text-anchor="middle">${yr}</text>`).join('');
+    const split = fitted.length ? x(fitted[fitted.length - 1].period) : pl;
+    const dots = (d.actual || []).map((a) => `<circle cx="${x(a.period).toFixed(1)}" cy="${y(a.value).toFixed(1)}" r="2.2" fill="#9ca3af" opacity=".55"/>`).join('');
+    const s = d.summary || {};
+    const pct = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`;
+    host.innerHTML = `
+      <div class="pf-legend">
+        <span><i class="pf-sw" style="background:#a78bfa33"></i>80% interval</span>
+        <span><i class="pf-ln" style="background:#60a5fa"></i>Fitted</span>
+        <span><i class="pf-ln" style="background:#c084fc"></i>Forecast</span>
+        <span><i class="pf-dot"></i>Actual median</span>
+      </div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+        ${grid}${xlabels}
+        <rect x="${split.toFixed(1)}" y="${pt}" width="${(W - pr - split).toFixed(1)}" height="${H - pt - pb}" fill="#c084fc" opacity=".04"/>
+        <path d="${band}" fill="#a78bfa" opacity=".2"/>
+        ${dots}
+        <path d="${line(fitted)}" fill="none" stroke="#60a5fa" stroke-width="2.2"/>
+        <path d="${line(futureLine)}" fill="none" stroke="#c084fc" stroke-width="2.6"/>
+      </svg>
+      ${s && s.baseline != null ? `<div class="stat-grid pf-stats">
+        <div class="stat-tile"><div class="k">Annual trend</div><div class="v" style="color:${s.annual_pct >= 0 ? '#34d399' : '#fb7185'}">${pct(s.annual_pct)}/yr</div></div>
+        <div class="stat-tile"><div class="k">Now (fitted)</div><div class="v">${formatValue(state.metric, s.baseline)}</div></div>
+        <div class="stat-tile"><div class="k">In 3 years</div><div class="v">${formatValue(state.metric, Math.max(0, s.forecast_3yr))}</div></div>
+        <div class="stat-tile"><div class="k">Fit (R²)</div><div class="v">${s.r2.toFixed(2)}</div></div>
+      </div>` : ''}
+      <div class="footnote">Prophet model (as in Real_Stat), fitted on ${Number(s.periods || (d.actual || []).length).toLocaleString()} ${fitted.length && future.length && (t(future[1] ? future[1].period : future[0].period) - t(future[0].period)) < 15 * 86400000 ? 'weekly' : 'monthly'} medians (${Number(s.samples || 0).toLocaleString()} closings) over the selected Time Period, projected 5 years ahead.</div>`;
+  }
+
+  /** Clicking a year in the Month-to-Month bars filters the report to that year. */
   function applyYearPeriod(year) {
     const back = new Date().getFullYear() - year;
     const key = back >= 1 && back <= 5 ? `${back}y` : 'all';
@@ -1713,7 +1800,8 @@
     'Time Series': 400,
     'Top Areas': 360,
     'Year Built': 340,
-    '5-Year Forecast': 400,
+    'Month-to-Month Comparison': 400,
+    'Forecast (next 5 years)': 420,
   };
   const MAP_WINDOW_LIMIT = 3;
   const mapWindows = new Map(); // title -> element
@@ -1888,7 +1976,7 @@
     { sel: '[data-section="advanced"]', title: 'Advanced filters', icon: '⚙️', placement: 'right', text: 'Square footage, lot size, year built, DOM, list-to-sale, property type, cities and schools.' },
     { sel: '.map-tools', title: 'Map tools', icon: '🖱️', placement: 'left', text: 'Select individual areas, draw a box or a lasso. Every area inside is selected automatically.' },
     { sel: '#map', title: 'Select on the map', icon: '🎯', placement: 'center', text: 'Click any polygon to select it. With Multi-select on you can add or remove areas one by one.' },
-    { sel: '#tool-report', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Quick Stats, Market Health, Sales · Tax · Rent, Time Series, Forecast, Top Areas and Year Built.' },
+    { sel: '#tool-report', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Quick Stats, Market Health, Sales · Tax · Rent, Time Series, Top Areas, Month-to-Month Comparison, Forecast and Year Built.' },
     { title: 'You are ready', icon: '✅', placement: 'center', text: 'Every card is interactive: hover the charts, click a stat to recolour the map, collapse a card from its header, or pin it as a draggable box on the map. Press Tour any time to see this again.' },
   ];
   let tourIdx = 0;
