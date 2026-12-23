@@ -671,6 +671,28 @@ body.ads-top.ads-bottom .map-card { height: calc(100vh - 362px); }
   border: 1px solid rgba(251,191,36,.35); background: rgba(251,191,36,.08); border-radius: .6rem;
   color: #fcd34d; font-size: .8rem; line-height: 1.45; }
 .pf-warning span { font-size: 1rem; }
+.pf-chart { position: relative; }
+.pf-hit { cursor: crosshair; }
+.pf-tip { position: absolute; z-index: 5; pointer-events: none; min-width: 180px; padding: .45rem .6rem;
+  background: rgba(15,23,42,.96); border: 1px solid rgba(255,255,255,.14); border-radius: .5rem;
+  font-size: 11px; color: #d1d5db; box-shadow: 0 8px 20px rgba(0,0,0,.45); line-height: 1.5; white-space: nowrap; }
+.pf-tip-h { font-weight: 700; color: #fff; margin-bottom: .15rem; }
+.pf-tip b { color: #fff; }
+.pf-tip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: .35rem; vertical-align: 0; }
+.pf-tip-m { color: #9ca3af; }
+.yb-wrap { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; justify-content: center; }
+.yb-pie { width: 200px; max-width: 100%; height: auto; overflow: visible; flex: none; }
+.yb-slice { cursor: pointer; transition: transform .18s ease, filter .18s ease; }
+.yb-slice:hover, .yb-slice.active { transform: translate(var(--dx), var(--dy)); filter: brightness(1.15) drop-shadow(0 4px 8px rgba(0,0,0,.45)); }
+.yb-side { flex: 1 1 180px; min-width: 170px; display: flex; flex-direction: column; gap: .3rem; }
+.yb-readout { font-size: 11px; color: #9ca3af; min-height: 2.4em; margin-bottom: .15rem; }
+.yb-readout.on { color: #fff; font-weight: 600; }
+.yb-row { display: grid; grid-template-columns: 12px 1fr auto auto; align-items: center; gap: .5rem; padding: .3rem .45rem;
+  border-radius: .4rem; font-size: 12px; color: #d1d5db; cursor: pointer; transition: background .15s; }
+.yb-row:hover, .yb-row.active { background: rgba(255,255,255,.08); color: #fff; }
+.yb-sw { width: 12px; height: 12px; border-radius: 3px; }
+.yb-n { color: #fff; font-weight: 600; }
+.yb-p { color: #9ca3af; min-width: 3.2em; text-align: right; }
 .pf-legend { display: flex; flex-wrap: wrap; gap: .9rem; font-size: 11px; color: #9ca3af; margin-bottom: .4rem; }
 .pf-legend span { display: inline-flex; align-items: center; gap: .35rem; }
 .pf-sw { display: inline-block; width: 16px; height: 10px; border-radius: 2px; border: 1px solid #a78bfa66; }
