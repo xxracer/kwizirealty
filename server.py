@@ -561,12 +561,14 @@ _zip_fallback_cache = {"at": 0.0, "data": None}
 
 
 @app.get("/api/diag")
-def api_diag():
+def api_diag(request: Request):
     """Temporary, read-only deployment diagnostic (no secrets in the response).
 
     Tells exactly which piece is failing on Vercel: the duckdb library, the
     MotherDuck token, the connection, or the properties table.
     """
+    # Admins only (it describes the deployment); shown in Admin > Dashboard.
+    admin.verify_admin(request.headers.get("authorization"))
     import os as _os
 
     out = {

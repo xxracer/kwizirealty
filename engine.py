@@ -1607,6 +1607,9 @@ FORECAST_METRICS = {
     "Rent-to-Sale Ratio": ("ratio", None, None),
 }
 _forecast_cache: dict[str, tuple[float, dict]] = {}
+SHORT_FORECAST_PERIODS = {"30d", "90d", "6m", "ytd"}
+SHORT_FORECAST_MESSAGE = ("The forecast needs at least 1 year of history. "
+                          "Select a Time Period of 1 year or longer to see it.")
 
 
 def _rs_date_window(period: str):
@@ -1786,6 +1789,11 @@ def prophet_forecast(metric: str, filters: dict, period: str, boundary: str,
     {"status": <reason>, "message"} (Real_Stat's messages)."""
     if metric not in FORECAST_METRICS:
         return {"status": "unavailable", "message": "Forecast not available for this metric."}
+    # Owner, 2026-12-23: periods shorter than a year (30/90 days, 6 months,
+    # Year-to-Date) give too little history for a 5-year projection — a
+    # 90-day window has ~13 weekly points and its forecast can run to zero.
+    if period in SHORT_FORECAST_PERIODS:
+        return {"status": "short_period", "message": SHORT_FORECAST_MESSAGE}
     if selected_ids is not None and not selected_ids:
         return {"status": "nodata", "message": "No data for the selected areas."}
     key = _cache_key("prophet", metric, filters, period, boundary, sorted(selected_ids or []) if selected_ids is not None else None)

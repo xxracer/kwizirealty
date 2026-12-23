@@ -381,6 +381,16 @@
       <!-- DASHBOARD -->
       <section id="view-dashboard">
         <!-- Data source: what the map reads now (Real_Stat's shared tables). -->
+        <div class="card2" id="deploy-check">
+          <h3>Deployment check</h3>
+          <p class="muted" style="font-size:.8rem;margin:.25rem 0 .75rem">
+            What the live server sees: Python and DuckDB versions, the MotherDuck connection and the
+            polygons each boundary loaded (or why it did not). Admins only.
+          </p>
+          <button class="btn" type="button" id="diag-run">Run check</button>
+          <pre id="diag-out" class="muted" style="font-size:.75rem;white-space:pre-wrap;margin-top:.75rem" hidden></pre>
+        </div>
+
         <div class="card2" id="data-source">
           <h3>Data source</h3>
           <p class="muted" style="font-size:.8rem;margin:.25rem 0 .75rem">
@@ -1130,6 +1140,18 @@
   }
 
   // ── dashboard: data source ────────────────────────────────────────────────
+  async function runDiag() {
+    const out = $('diag-out');
+    out.hidden = false;
+    out.textContent = 'Checking…';
+    try {
+      out.textContent = JSON.stringify(await api('/api/diag'), null, 2);
+    } catch (err) {
+      out.textContent = `Could not run the check: ${err.message || err}`;
+    }
+  }
+  $('diag-run').addEventListener('click', runDiag);
+
   async function loadDataSource() {
     try {
       const d = await api('/api/admin/data-source');
