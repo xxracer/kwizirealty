@@ -6,3 +6,5 @@ shapely>=2.0
 google-auth>=2.30
 requests>=2.31
 duckdb==1.5.6
+# Forecast card: Real_Stat's Prophet model (pulls in pandas).
+prophet>=1.1.5

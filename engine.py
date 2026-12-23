@@ -1110,6 +1110,7 @@ def _reset_data_caches():
         _agg_cache.clear()
     _ref_date["at"] = 0.0
     _listings_cache.clear()
+    _forecast_cache.clear()
 
 
 md_data.on_data_version_change(_reset_data_caches)
@@ -1587,6 +1588,244 @@ def market_health(
     }
 
 
+# ── Forecast (next 5 years) — Real_Stat's Prophet model ──────────────────────
+# Port of Real_Stat.py get_ts() + build_forecast_with_slope(): the selected
+# areas' median per period (week for windows of 90 days or less, else month)
+# over the report's Time Period, with Real_Stat's filter rules, fitted with
+# Prophet (linear growth, yearly seasonality with 2+ years of history) and
+# projected 5 years ahead with an 80% interval.
+#
+# RESDOGS metric -> (table(s), value column, extra condition). Real_Stat's
+# FMET: the metrics it forecasts; anything else is "not available".
+FORECAST_METRICS = {
+    "Close Price": ("sales", '"Close Price"', None),
+    "Est. Rental Price": ("rentals", '"Close Price"', None),
+    "Price per Sqft": ("sales", '"Price Sq Ft Sold"', '"Price Sq Ft Sold" > 0'),
+    "Rental Price per Sqft": ("rentals", '"Price Sq Ft Sold"', '"Price Sq Ft Sold" > 0'),
+    "Days on Market": ("sales", '"CDOM"', None),
+    "Rental Days On Market": ("rentals", '"CDOM"', None),
+    "Rent-to-Sale Ratio": ("ratio", None, None),
+}
+_forecast_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _rs_date_window(period: str):
+    """Real_Stat's date_window() for RESDOGS' period keys: (start, end) or (None, None)."""
+    import pandas as pd
+
+    last = pd.Timestamp(reference_date()).normalize()
+    if period == "all":
+        return None, None
+    if period == "ytd":
+        return pd.Timestamp(year=last.year, month=1, day=1), last
+    offs = {"30d": pd.Timedelta(days=30), "90d": pd.Timedelta(days=90),
+            "6m": pd.DateOffset(months=6), "1y": pd.DateOffset(years=1),
+            "3y": pd.DateOffset(years=3), "5y": pd.DateOffset(years=5)}
+    off = offs.get(period)
+    return (last - off, last) if off is not None else (None, None)
+
+
+def _rs_series(metric: str, filters: dict, period: str, boundary: str,
+               selected_ids: list[int] | None):
+    """Real_Stat get_ts(): DataFrame(period, value, n)."""
+    import numpy as np
+    import pandas as pd
+
+    empty = pd.DataFrame(columns=["period", "value", "n"])
+    table, val, extra = FORECAST_METRICS[metric]
+    s, e = _rs_date_window(period)
+    trunc = "month" if s is None or e is None or (e - s).days > 90 else "week"
+    date = "1=1" if s is None else f"\"Close Date\" >= '{s.date()}' AND \"Close Date\" <= '{e.date()}'"
+    col = _group_col(boundary)
+    if selected_ids is not None:
+        if not selected_ids or not col:
+            return empty
+        area = f"{col} IN ({','.join(str(int(p)) for p in selected_ids)})"
+        notnull = f"{col} IS NOT NULL"
+    else:
+        area, notnull = "1=1", "1=1"
+
+    def _one(tbl, vcol, ex):
+        rental = tbl == "rentals"
+        where = " AND ".join(f"({w})" for w in (date, area, _rs_prop_sql(filters, rental), ex or "1=1"))
+        rows = fd.sql_rows(
+            f"SELECT date_trunc('{trunc}', \"Close Date\") AS period, median({vcol}) AS value, "
+            f"count(*) AS n FROM {tbl} WHERE {notnull} AND {vcol} IS NOT NULL AND {where} "
+            f"GROUP BY period ORDER BY period"
+        )
+        df = pd.DataFrame(rows, columns=["period", "value", "n"])
+        if df.empty:
+            return empty.copy()
+        df["period"] = pd.to_datetime(df["period"])
+        return df
+
+    if table != "ratio":
+        return _one(table, val, extra)
+    # Median Rent-to-Sale Ratio: (monthly rent x 12) / sale price per period.
+    tr = _one("rentals", '"Close Price"', None).rename(columns={"value": "rv", "n": "rn"})
+    ts = _one("sales", '"Close Price"', None).rename(columns={"value": "sv", "n": "sn"})
+    m = tr.merge(ts, on="period", how="inner")
+    m = m[m["sv"] > 0]
+    m["value"] = (m["rv"] * 12) / m["sv"]
+    m["n"] = np.minimum(m["rn"], m["sn"]).astype(int)
+    return m[["period", "value", "n"]].dropna(subset=["value"])
+
+
+def _rs_build_forecast_with_slope(ts):
+    """Real_Stat build_forecast_with_slope(), line for line."""
+    import warnings
+
+    import numpy as np
+    import pandas as pd
+
+    empty = pd.DataFrame(columns=["period", "yhat", "yhat_lo", "yhat_hi", "is_forecast"])
+    if ts is None or ts.empty:
+        return empty, None
+    x = ts.dropna(subset=["period", "value"]).sort_values("period").copy()
+    x["period"] = pd.to_datetime(x["period"])
+    x["value"] = pd.to_numeric(x["value"], errors="coerce")
+    if "n" in x.columns:
+        x["n"] = pd.to_numeric(x["n"], errors="coerce").fillna(0).astype(int)
+    else:
+        x["n"] = 1
+    x = x.dropna(subset=["period", "value"])
+    x = x[np.isfinite(x["value"])]
+    if x["period"].nunique() < 8 or len(x) < 8:
+        return empty, None
+
+    import logging
+    logging.getLogger("cmdstanpy").setLevel(logging.WARNING)
+    from prophet import Prophet
+
+    scale = float(np.nanmedian(x["value"]))
+    if not np.isfinite(scale) or scale == 0:
+        scale = 1.0
+    df_p = pd.DataFrame({"ds": x["period"], "y": x["value"] / scale})
+    history_days = (x["period"].max() - x["period"].min()).days
+    use_yearly = len(x) >= 24 and history_days >= 730
+    model = Prophet(
+        growth="linear",
+        yearly_seasonality=use_yearly,
+        weekly_seasonality=False,
+        daily_seasonality=False,
+        seasonality_mode="additive",
+        changepoint_prior_scale=0.02,
+        seasonality_prior_scale=3.0,
+        interval_width=0.80,
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        model.fit(df_p)
+
+    diffs = pd.Series(x["period"]).diff().dropna()
+    step = diffs.median() if not diffs.empty else pd.Timedelta(days=30)
+    if step <= pd.Timedelta(days=2):
+        freq, periods = "D", 365 * 5
+    elif step <= pd.Timedelta(days=10):
+        freq, periods = "W", 52 * 5
+    else:
+        freq, periods = "MS", 12 * 5
+    future = model.make_future_dataframe(periods=periods, freq=freq)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fc = model.predict(future)
+
+    fc["yhat"] = fc["yhat"] * scale
+    fc["yhat_lower"] = fc["yhat_lower"] * scale
+    fc["yhat_upper"] = fc["yhat_upper"] * scale
+    last_hist = x["period"].max()
+    out = fc[["ds", "yhat", "yhat_lower", "yhat_upper"]].rename(
+        columns={"ds": "period", "yhat_lower": "yhat_lo", "yhat_upper": "yhat_hi"})
+    out["is_forecast"] = out["period"] > last_hist
+    for c in ["yhat", "yhat_lo", "yhat_hi"]:
+        out[c] = out[c].clip(lower=0)
+
+    hist_fc = fc[fc["ds"].isin(x["period"])].copy()
+    if hist_fc.empty:
+        baseline = float(x["value"].tail(min(6, len(x))).median())
+    else:
+        baseline = float(hist_fc["yhat"].iloc[-1])
+    if not np.isfinite(baseline) or baseline == 0:
+        baseline = float(x["value"].tail(min(6, len(x))).median())
+    if not np.isfinite(baseline) or baseline == 0:
+        return out.sort_values("period").reset_index(drop=True), None
+
+    one_year_date = last_hist + pd.DateOffset(years=1)
+    three_year_date = last_hist + pd.DateOffset(years=3)
+    future_fc = fc[fc["ds"] > last_hist].copy()
+    if future_fc.empty:
+        one_yr_val = three_yr_val = baseline
+    else:
+        one_yr_val = float(future_fc.iloc[(future_fc["ds"] - one_year_date).abs().argsort().iloc[0]]["yhat"])
+        three_yr_val = float(future_fc.iloc[(future_fc["ds"] - three_year_date).abs().argsort().iloc[0]]["yhat"])
+    annual_delta = one_yr_val - baseline
+    annual_pct = (annual_delta / baseline * 100.0) if baseline != 0 else 0.0
+
+    pred_hist = fc[fc["ds"].isin(x["period"])][["ds", "yhat"]].copy()
+    actual_hist = x[["period", "value"]].rename(columns={"period": "ds"})
+    r2_df = actual_hist.merge(pred_hist, on="ds", how="inner")
+    if len(r2_df) >= 3:
+        y_true = r2_df["value"].to_numpy(dtype=float)
+        y_pred = r2_df["yhat"].to_numpy(dtype=float)
+        ss_res = float(np.sum((y_true - y_pred) ** 2))
+        ss_tot = float(np.sum((y_true - y_true.mean()) ** 2))
+        r2 = float(np.clip(1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0, 0.0, 1.0))
+    else:
+        r2 = 0.0
+    slope = {
+        "annual_delta": float(annual_delta), "annual_pct": float(annual_pct), "r2": float(r2),
+        "baseline": float(baseline), "forecast_3yr": float(three_yr_val),
+        "periods": int(len(x)), "samples": int(x["n"].sum()),
+    }
+    return out.sort_values("period").reset_index(drop=True), slope
+
+
+def prophet_forecast(metric: str, filters: dict, period: str, boundary: str,
+                     selected_ids: list[int] | None = None) -> dict:
+    """The Forecast card: {"status": "ok", "history", "forecast", "summary"} or
+    {"status": <reason>, "message"} (Real_Stat's messages)."""
+    if metric not in FORECAST_METRICS:
+        return {"status": "unavailable", "message": "Forecast not available for this metric."}
+    if selected_ids is not None and not selected_ids:
+        return {"status": "nodata", "message": "No data for the selected areas."}
+    key = _cache_key("prophet", metric, filters, period, boundary, sorted(selected_ids or []) if selected_ids is not None else None)
+    ttl = md_data.cache_ttl(CACHE_TTL)
+    hit = _forecast_cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+
+    ts = _rs_series(metric, filters, period, boundary, selected_ids)
+    if ts.empty:
+        result = {"status": "nodata", "message": "Not enough data."}
+    else:
+        try:
+            fc, slope = _rs_build_forecast_with_slope(ts[["period", "value", "n"]].copy())
+        except Exception as exc:  # noqa: BLE001 - surface why, do not break the report
+            print(f"[engine] forecast failed: {exc}")
+            return {"status": "error", "message": f"Forecast could not be computed ({type(exc).__name__})."}
+        if fc.empty:
+            result = {"status": "short", "message": "Need more historical data.",
+                      "periods": int(ts["period"].nunique())}
+        else:
+            def _rows(df):
+                return [{"period": p.strftime("%Y-%m-%d"), "yhat": round(float(a), 6),
+                         "lo": round(float(b), 6), "hi": round(float(c), 6)}
+                        for p, a, b, c in zip(df["period"], df["yhat"], df["yhat_lo"], df["yhat_hi"])]
+            result = {
+                "status": "ok",
+                "metric": metric,
+                "actual": [{"period": p.strftime("%Y-%m-%d"), "value": float(v), "n": int(n)}
+                           for p, v, n in zip(ts["period"], ts["value"], ts["n"])],
+                "fitted": _rows(fc[~fc["is_forecast"]]),
+                "forecast": _rows(fc[fc["is_forecast"]]),
+                "summary": slope,
+            }
+    if len(_forecast_cache) > 64:
+        _forecast_cache.clear()
+    _forecast_cache[key] = (time.time(), result)
+    return result
+
+
 def time_series(metric_key: str, filters: dict, period: str, boundary: str,
                 selected_ids: list[int] | None = None) -> list[dict]:
     """The metric over time (for the Time Series card)."""
@@ -1615,10 +1854,11 @@ def time_series(metric_key: str, filters: dict, period: str, boundary: str,
 
 def monthly_by_year(metric_key: str, filters: dict, boundary: str,
                     selected_ids: list[int] | None = None) -> list[dict]:
-    """Monthly counts + medians across ALL uploaded years (forecast card).
+    """Monthly counts + medians across ALL uploaded years (Month-to-Month
+    Comparison card).
 
-    Deliberately ignores the selected period: the 5-year forecast needs the
-    full uploaded history, exactly like the original app's bar chart.
+    Deliberately ignores the selected period: the card compares every month
+    of every year, exactly like the original app's bar chart.
     """
     metric = METRIC_BY_KEY.get(metric_key)
     if not metric:
