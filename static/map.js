@@ -733,19 +733,21 @@
     // Interactive: clicking a bar selects that area on the map (same as
     // clicking its polygon), so the report follows the selection.
     host.querySelectorAll('[data-pid]').forEach((row) => {
-      row.addEventListener('click', () => {
-        const pid = Number(row.dataset.pid);
-        if (!state.features[pid]) return;
-        if (state.multiSelect) {
-          if (state.selected.has(pid)) state.selected.delete(pid);
-          else state.selected.add(pid);
-        } else {
-          state.selected = new Set([pid]);
-        }
-        syncSelection();
-        if (state.reportOpen) renderReport();
-      });
+      row.addEventListener('click', () => selectPoly(Number(row.dataset.pid)));
     });
+  }
+
+  /** Select one area by poly_id, exactly like clicking its polygon. */
+  function selectPoly(pid) {
+    if (!state.features[pid]) return;
+    if (state.multiSelect) {
+      if (state.selected.has(pid)) state.selected.delete(pid);
+      else state.selected.add(pid);
+    } else {
+      state.selected = new Set([pid]);
+    }
+    syncSelection();
+    if (state.reportOpen) renderReport();
   }
 
   function renderYearBuilt(buckets) {
@@ -1502,6 +1504,7 @@
   };
   const MAP_WINDOW_LIMIT = 3;
   const mapWindows = new Map(); // title -> element
+  let mapWindowTop = 1;         // z-index of the front-most box
 
   function cardTitle(card) {
     const t = card.querySelector('.card-title');
@@ -1532,6 +1535,129 @@
         });
       }
     });
+  }
+
+  // Restored: these went missing in be3069f, leaving the pin button dead and
+  // every report ending in "refreshMapWindows is not defined".
+  function fillWindowBody(win, card) {
+    const body = win.querySelector('.map-window-body');
+    const src = card.querySelector('.card-body');
+    if (!body || !src) return;
+    body.innerHTML = src.innerHTML;
+    // The copy must not carry the card's ids: the map sits before the report
+    // in the page, so $('#quick-stats') would find the box instead of the
+    // card and the next report would be written into the copy.
+    body.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  }
+
+  function toggleMapWindow(card) {
+    const title = cardTitle(card);
+    if (mapWindows.has(title)) { closeMapWindow(title); return; }
+    if (mapWindows.size >= MAP_WINDOW_LIMIT) {
+      toast(`Only ${MAP_WINDOW_LIMIT} boxes on the map — close one first.`);
+      return;
+    }
+    const host = $('.map-host');
+    if (!host) return;
+    let layer = document.getElementById('map-windows');
+    if (!layer) {
+      layer = document.createElement('div');
+      layer.id = 'map-windows';
+      layer.className = 'map-windows';
+      host.appendChild(layer);
+    }
+    const win = document.createElement('div');
+    win.className = 'map-window';
+    // The box you grab or click comes to the front, so a box dragged over
+    // or under another never stays hidden behind it.
+    win.style.zIndex = String(++mapWindowTop);
+    win.addEventListener('pointerdown', () => { win.style.zIndex = String(++mapWindowTop); });
+    win.style.width = `${WINDOW_WIDTH[title] || 340}px`;
+    const i = mapWindows.size;
+    win.style.left = `${14 + i * 22}px`;
+    win.style.top = `${14 + i * 22}px`;
+
+    const head = document.createElement('div');
+    head.className = 'map-window-head';
+    const label = document.createElement('span');
+    label.className = 'map-window-title';
+    label.textContent = title;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'map-window-close';
+    close.setAttribute('aria-label', 'Close');
+    close.textContent = '✕';
+    close.addEventListener('click', (e) => { e.stopPropagation(); closeMapWindow(title); });
+    head.append(label, close);
+
+    const body = document.createElement('div');
+    body.className = 'map-window-body';
+    // The copied HTML has no listeners: handle the card's clicks here, so a
+    // pinned stat still recolours the map and a Top Areas row still selects.
+    body.addEventListener('click', (e) => {
+      const metricEl = e.target.closest('[data-metric]');
+      if (metricEl) { setMetric(metricEl.dataset.metric); return; }
+      const pidEl = e.target.closest('[data-pid]');
+      if (pidEl) selectPoly(Number(pidEl.dataset.pid));
+    });
+    win.append(head, body);
+    fillWindowBody(win, card);
+    makeWindowDraggable(win, head);
+    layer.appendChild(win);
+    mapWindows.set(title, win);
+    card.classList.add('pinned');
+  }
+
+  function closeMapWindow(title) {
+    const win = mapWindows.get(title);
+    if (win) win.remove();
+    mapWindows.delete(title);
+    $$('#report .card').forEach((c) => {
+      if (cardTitle(c) === title) c.classList.remove('pinned');
+    });
+  }
+
+  function refreshMapWindows() {
+    if (!mapWindows.size) return;
+    $$('#report .card').forEach((card) => {
+      const win = mapWindows.get(cardTitle(card));
+      if (win) fillWindowBody(win, card);
+    });
+  }
+
+  function makeWindowDraggable(win, handle) {
+    let dragging = false, startX = 0, startY = 0, originX = 0, originY = 0;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const host = win.parentElement.getBoundingClientRect();
+      const rect = win.getBoundingClientRect();
+      originX = rect.left - host.left;
+      originY = rect.top - host.top;
+      win.style.left = `${originX}px`;
+      win.style.top = `${originY}px`;
+      startX = e.clientX;
+      startY = e.clientY;
+      dragging = true;
+      handle.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const host = win.parentElement.getBoundingClientRect();
+      const maxX = Math.max(0, host.width - win.offsetWidth);
+      const maxY = Math.max(0, host.height - win.offsetHeight);
+      const x = Math.min(maxX, Math.max(0, originX + (e.clientX - startX)));
+      const y = Math.min(maxY, Math.max(0, originY + (e.clientY - startY)));
+      win.style.left = `${x}px`;
+      win.style.top = `${y}px`;
+    });
+    const stop = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      try { handle.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+    };
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
   }
 
   // ── guided tour (mirrors new kwizi's TourModal) ───────────────────────────
