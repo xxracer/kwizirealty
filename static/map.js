@@ -24,7 +24,8 @@
     multiSelect: false,
     draft: JSON.parse(JSON.stringify(B.defaultFilters)),
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
-    healthDays: 90,              // Market Health window (Real_Stat default)
+    healthDays: 90,
+    tsGrain: '',                 // Time Series grain ('' = the period's default)              // Market Health window (Real_Stat default)
     scaleOn: true,               // colour by value by default (solid blue said little)
     autoScale: true,
     customMetric: null,          // the metric a dragged (custom) range belongs to
@@ -574,7 +575,7 @@
     const data = await api('/api/report', params);
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats);
-    renderTimeSeries(data.timeSeries);
+    loadTimeSeries();
     loadForecastComparison();
     renderYearBuilt(data.yearBuilt);
     renderForecast(data.forecast, data.monthly);
@@ -716,49 +717,277 @@
     $$('#sales-tax-rent .subpanel[data-metric]').forEach((el) => el.addEventListener('click', () => setMetric(el.dataset.metric)));
   }
 
-  function renderTimeSeries(series) {
+  // ── Time Series: the metric per week / month / quarter / year inside the
+  // Time Period, closings per bucket, and all of Houston for comparison. ──────
+  const TS_GRAIN_LABEL = { week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year' };
+  const TS_MIN_N = 5;                   // fewer closings than this: too thin for the tiles
+  let tsSeq = 0;
+
+  async function loadTimeSeries() {
     const host = $('#time-series');
-    if (!series || series.length < 3) {
-      host.innerHTML = `<div class="empty-state">${series && series.length ? 'Not enough periods for a trend — try a longer time range.' : 'Select an area to see its time series.'}</div>`;
+    if (!host) return;
+    const seq = ++tsSeq;
+    if (!host.querySelector('.ts-chart')) host.innerHTML = '<div class="empty-state">Loading the time series…</div>';
+    else host.classList.add('ts-busy');
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('metric', state.metric);
+    params.set('selected', selectedIds().join('|'));
+    if (state.tsGrain) params.set('grain', state.tsGrain);
+    let data;
+    try { data = await api('/api/time-series', params); }
+    catch (err) { data = { status: 'error', message: 'The time series could not be loaded.' }; }
+    if (seq !== tsSeq) return;
+    host.classList.remove('ts-busy');
+    state.lastTimeSeries = data;
+    renderTimeSeries(data);
+    refreshMapWindows();
+  }
+
+  function tsLabel(period, grain, short) {
+    const d = new Date(`${period}T00:00:00`);
+    if (grain === 'year') return String(d.getFullYear());
+    if (grain === 'quarter') return `Q${Math.floor(d.getMonth() / 3) + 1} ${short ? "'" + String(d.getFullYear()).slice(2) : d.getFullYear()}`;
+    if (grain === 'week') return (short ? '' : 'Week of ') + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: short ? undefined : 'numeric' });
+    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  }
+
+  /** Change between two values: % for amounts, points for metrics that are already %. */
+  function tsChange(a, b) {
+    if (a == null || b == null) return null;
+    const f = METRIC_FMT[state.metric] || 'number';
+    if (f === 'pct' || f === 'pct4') return { v: b - a, text: `${b - a >= 0 ? '+' : ''}${(b - a).toFixed(1)} pts` };
+    if (!a) return null;
+    const v = ((b - a) / Math.abs(a)) * 100;
+    return { v, text: `${v >= 0 ? '+' : ''}${v.toFixed(1)}%` };
+  }
+  /** Up is good for prices and rents; for days on market, up is bad. */
+  function tsTone(v) {
+    if (v == null || Math.abs(v) < 0.05) return '#9ca3af';
+    const upGood = (METRIC_FMT[state.metric] || '') !== 'days';
+    return (v > 0) === upGood ? '#34d399' : '#fb7185';
+  }
+
+  function renderTimeSeries(d) {
+    const host = $('#time-series');
+    if (!host) return;
+    if (!d || d.status !== 'ok') {
+      host.innerHTML = `${tsGrainBar(d)}<div class="empty-state">${escapeHtml((d && d.message) || 'No data for this selection.')}</div>`;
+      wireTimeSeries(host, d);
       return;
     }
-    const vals = series.map((p) => p.value).filter((v) => v != null);
-    const lo = Math.min(...vals), hi = Math.max(...vals);
-    const W = 520, H = 190, pad = 12;
-    const pts = series.map((p, i) => {
-      const x = pad + (i * (W - pad * 2)) / Math.max(1, series.length - 1);
-      const y = H - pad - ((p.value - lo) / Math.max(1e-9, hi - lo)) * (H - pad * 2);
-      return [x, y, p];
-    });
-    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-    const area = `${path} L${pts[pts.length - 1][0].toFixed(1)},${H - pad} L${pts[0][0].toFixed(1)},${H - pad} Z`;
-    host.innerHTML = `
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:13rem">
-        <defs><linearGradient id="tsGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="5%" stop-color="#2c7be5" stop-opacity=".4"/>
-          <stop offset="95%" stop-color="#2c7be5" stop-opacity="0"/>
-        </linearGradient></defs>
-        ${[0.25, 0.5, 0.75].map((f) => `<line x1="${pad}" x2="${W - pad}" y1="${(H - pad) - f * (H - pad * 2)}" y2="${(H - pad) - f * (H - pad * 2)}" stroke="#ffffff10" stroke-dasharray="3 3"/>`).join('')}
-        <path d="${area}" fill="url(#tsGrad)"/>
-        <path d="${path}" fill="none" stroke="#2c7be5" stroke-width="2"/>
-        ${pts.map((p) => `<circle class="ts-dot" data-period="${p[2].period}" data-value="${p[2].value}" data-count="${Number(p[2].count || 0)}" cx="${p[0]}" cy="${p[1]}" r="4" fill="#2c7be5" style="cursor:pointer"><title>${p[2].period}: ${formatValue(state.metric, p[2].value)}${p[2].count ? ` · ${Number(p[2].count).toLocaleString()} properties` : ''}</title></circle>`).join('')}
-        ${pts.map((p) => `<text x="${p[0]}" y="${H - 1}" fill="#6b7280" font-size="9" text-anchor="middle">${p[2].period}</text>`).join('')}
-      </svg>
-      <div class="fc-tip" hidden></div>`;
-    host.style.position = 'relative';
-    const tip = host.querySelector('.fc-tip');
-    host.querySelectorAll('.ts-dot').forEach((dot) => {
-      dot.addEventListener('mousemove', (ev) => {
-        const r = host.getBoundingClientRect();
-        tip.innerHTML = `<b>${dot.dataset.period}</b><br>${formatValue(state.metric, Number(dot.dataset.value))}` +
-          (Number(dot.dataset.count) ? `<br>${Number(dot.dataset.count).toLocaleString()} properties` : '');
-        tip.hidden = false;
-        tip.style.left = `${Math.min(r.width - 150, ev.clientX - r.left + 12)}px`;
-        tip.style.top = `${ev.clientY - r.top + 12}px`;
+    const S = d.series, g = d.grain, n = S.length;
+    const fmt = (v) => formatValue(state.metric, v);
+    const lab = (p, short) => tsLabel(p, g, short);
+    const pts = S.filter((p) => p.value != null);
+    if (pts.length < 2) {
+      host.innerHTML = `${tsGrainBar(d)}<div class="empty-state">Only one ${TS_GRAIN_LABEL[g].toLowerCase()} has data — pick a smaller step or a longer Time Period.</div>`;
+      wireTimeSeries(host, d);
+      return;
+    }
+
+    // ── summary tiles (full buckets with enough closings only) ─────────────
+    const good = (p) => p && p.value != null && !p.partial && p.count >= TS_MIN_N;
+    let solid = S.map((p, i) => [p, i]).filter(([p]) => good(p));
+    if (solid.length < 2) solid = S.map((p, i) => [p, i]).filter(([p]) => p.value != null);
+    const [first, iFirst] = solid[0], [last, iLast] = solid[solid.length - 1];
+    const prev = S[iLast - d.yoySteps];
+    const yoy = prev && prev.value != null && !prev.partial ? tsChange(prev.value, last.value) : null;
+    const since = tsChange(first.value, last.value);
+    const yrs = (new Date(`${last.period}T00:00:00`) - new Date(`${first.period}T00:00:00`)) / (365.25 * 86400000);
+    const isPts = /pct/.test(METRIC_FMT[state.metric] || '');
+    const cagr = !isPts && yrs >= 1 && first.value > 0 && last.value > 0 ? (Math.pow(last.value / first.value, 1 / yrs) - 1) * 100 : null;
+    const peak = solid.reduce((m, x) => (x[0].value > m[0].value ? x : m), solid[0])[0];
+    const fromPeak = tsChange(peak.value, last.value);
+    const tile = (k, v, sc, color) => `<div class="stat-tile"><div class="k">${k}</div><div class="v"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="sc">${sc}</div></div>`;
+    const tiles = `<div class="stat-grid ts-tiles">
+      ${tile('Latest', fmt(last.value), lab(last.period))}
+      ${tile('1-yr change', yoy ? yoy.text : '—', yoy ? `vs ${lab(prev.period)}` : 'needs a year of data', yoy && tsTone(yoy.v))}
+      ${tile(`Since ${lab(first.period, true)}`, since ? since.text : '—', cagr != null ? `${cagr >= 0 ? '+' : ''}${cagr.toFixed(1)}%/yr` : `over ${iLast - iFirst} ${TS_GRAIN_LABEL[g].toLowerCase()}s`, since && tsTone(since.v))}
+      ${tile('Peak', fmt(peak.value), `${lab(peak.period, true)}${fromPeak && peak !== last ? ` · now ${fromPeak.text}` : ' · latest'}`)}
+    </div>`;
+
+    // ── vs all of Houston ──────────────────────────────────────────────────
+    const nSel = state.selected.size;
+    const mainName = !d.compare ? 'All Houston' : nSel === 1 ? 'Selected area' : `Selected areas (${nSel})`;
+    let vs = '';
+    if (d.compare && last.city != null) {
+      const prem = tsChange(last.city, last.value);
+      const cSince = tsChange(first.city, last.city);
+      const gap = since && cSince ? since.v - cSince.v : null;
+      vs = `<div class="ts-vs">
+        <div><span class="ts-vs-k">vs All Houston, ${lab(last.period)}</span>
+          <b>${fmt(last.value)}</b> vs ${fmt(last.city)}${prem ? ` · <b style="color:${prem.v >= 0 ? '#22d3ee' : '#fbbf24'}">${isPts ? prem.text : `${Math.abs(prem.v).toFixed(1)}% ${prem.v >= 0 ? 'above' : 'below'}`}</b>` : ''}</div>
+        ${since && cSince ? `<div><span class="ts-vs-k">Since ${lab(first.period)}</span>
+          this area <b style="color:${tsTone(since.v)}">${since.text}</b> · Houston <b style="color:${tsTone(cSince.v)}">${cSince.text}</b>
+          ${Math.abs(gap) >= 0.1 ? ` → <b style="color:${tsTone(gap)}">${gap > 0 ? 'outpaced' : 'trailed'} Houston by ${Math.abs(gap).toFixed(1)} pts</b>` : ' → in line with Houston'}</div>` : ''}
+      </div>`;
+    }
+
+    // ── chart: medians on top, closings as bars underneath ─────────────────
+    const W = 760, H = 300, pl = 74, pr = 12, pt = 10, xb = 20, vh = 52, vgap = 12;
+    const pBot = H - xb - vh - vgap, vTop = pBot + vgap, vBot = H - xb;
+    // The scale follows the buckets with enough closings, so one odd sale in
+    // a thin month cannot squash the chart; such points are pinned to the edge.
+    const scaleVals = (key, nKey) => S.filter((p) => p[key] != null && p[nKey] >= TS_MIN_N).map((p) => p[key]);
+    let vals = scaleVals('value', 'count').concat(d.compare ? scaleVals('city', 'cityCount') : []);
+    if (vals.length < 2) vals = pts.map((p) => p.value);
+    const ticks = tsTicks(Math.min(...vals), Math.max(...vals));
+    const lo = ticks[0], hi = ticks[ticks.length - 1];
+    const step = (W - pl - pr) / n;
+    const x = (i) => pl + (i + 0.5) * step;
+    const y = (v) => pt + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (pBot - pt);
+    const maxN = Math.max(1, ...S.map((p) => p.count));
+    const bh = (c) => (c / maxN) * (vh - 2);
+    // Lines break where a bucket has no closings.
+    // Houston's line skips buckets with only a stray sale or two (e.g. a
+    // closing dated after the period's last full day).
+    const pathOf = (key) => {
+      let out = '', on = false;
+      S.forEach((p, i) => {
+        if (p[key] == null || (key === 'city' && p.cityCount < TS_MIN_N)) { on = false; return; }
+        out += `${on ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`; on = true;
       });
-      dot.addEventListener('mouseleave', () => { tip.hidden = true; });
-      dot.addEventListener('click', () => applyYearPeriod(Number(dot.dataset.period)));
-    });
+      return out;
+    };
+    const runs = [];                       // area fill, one per unbroken run
+    let run = [];
+    S.forEach((p, i) => { if (p.value == null) { if (run.length) runs.push(run); run = []; } else run.push(i); });
+    if (run.length) runs.push(run);
+    const fills = runs.filter((r) => r.length > 1).map((r) => `<path d="M${x(r[0]).toFixed(1)},${pBot} ${r.map((i) => `L${x(i).toFixed(1)},${y(S[i].value).toFixed(1)}`).join(' ')} L${x(r[r.length - 1]).toFixed(1)},${pBot} Z" fill="url(#tsGrad)"/>`).join('');
+    const grid = ticks.map((v) => {
+      return `<line x1="${pl}" x2="${W - pr}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#ffffff12"/>`
+        + `<text x="${pl - 6}" y="${(y(v) + 3.5).toFixed(1)}" fill="#6b7280" font-size="11" text-anchor="end">${fmt(v)}</text>`;
+    }).join('');
+    // x labels: years for long monthly/quarterly spans, otherwise every k-th bucket
+    const dt = (p) => new Date(`${p}T00:00:00`);
+    let marks = [];
+    if ((g === 'month' && n > 18) || (g === 'quarter' && n > 12)) {
+      S.forEach((p, i) => { if (dt(p.period).getMonth() === 0) marks.push([i, String(dt(p.period).getFullYear()), true]); });
+    } else if (g === 'week') {
+      S.forEach((p, i) => { const m = dt(p.period).getMonth(); if (!i || m !== dt(S[i - 1].period).getMonth()) marks.push([i, dt(p.period).toLocaleDateString('en-US', { month: 'short' }), i > 0]); });
+    } else {
+      const k = Math.max(1, Math.ceil(n / 10));
+      S.forEach((p, i) => { if (i % k === 0) marks.push([i, lab(p.period, true), false]); });
+    }
+    const xl = marks.map(([i, t, line]) => `${line ? `<line x1="${(x(i) - step / 2).toFixed(1)}" x2="${(x(i) - step / 2).toFixed(1)}" y1="${pt}" y2="${vBot}" stroke="#ffffff0e"/>` : ''}`
+      + `<text x="${(line ? x(i) - step / 2 + 3 : x(i)).toFixed(1)}" y="${H - 5}" fill="#9ca3af" font-size="11" text-anchor="${line ? 'start' : 'middle'}">${t}</text>`).join('');
+    const bw = Math.max(1, step * 0.72);
+    const bars = S.map((p, i) => p.count ? `<rect class="ts-bar" data-i="${i}" x="${(x(i) - bw / 2).toFixed(1)}" y="${(vBot - bh(p.count)).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh(p.count).toFixed(1)}" rx="1" fill="#22d3ee" opacity="${p.partial ? 0.14 : 0.32}"/>` : '').join('');
+    const thin = S.map((p, i) => p.value != null && (p.partial || p.count < TS_MIN_N) ? `<circle cx="${x(i).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="3" fill="#0b1220" stroke="#22d3ee" stroke-width="1.5"/>` : '').join('');
+    const word = d.countLabel || 'closings';
+
+    host.innerHTML = `
+      ${tsGrainBar(d)}
+      ${tiles}
+      ${vs}
+      <div class="pf-legend ts-legend">
+        <span><i class="pf-ln" style="background:#22d3ee"></i>${mainName}</span>
+        ${d.compare ? '<span><i class="pf-ln pf-ln-dash" style="color:#9ca3af"></i>All Houston</span>' : ''}
+        <span><i class="pf-sw" style="background:#22d3ee55;border-color:#22d3ee66"></i>${word[0].toUpperCase() + word.slice(1)} per ${TS_GRAIN_LABEL[g].toLowerCase()}</span>
+      </div>
+      <div class="ts-chart" data-geo="${[W, H, pl, pr, pt, pBot, vTop, vBot, lo, hi, step].join(',')}">
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+        <defs><linearGradient id="tsGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#22d3ee" stop-opacity=".28"/>
+          <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+        </linearGradient></defs>
+        ${grid}${xl}
+        <text x="${pl - 6}" y="${vTop + 9}" fill="#6b7280" font-size="10" text-anchor="end">${maxN.toLocaleString()}</text>
+        <text x="${pl - 6}" y="${vBot - 1}" fill="#6b7280" font-size="10" text-anchor="end">${word}</text>
+        <line x1="${pl}" x2="${W - pr}" y1="${vBot}" y2="${vBot}" stroke="#ffffff1c"/>
+        ${bars}
+        ${fills}
+        ${d.compare ? `<path d="${pathOf('city')}" fill="none" stroke="#9ca3af" stroke-width="1.8" stroke-dasharray="6 5" opacity=".85"/>` : ''}
+        <path d="${pathOf('value')}" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linejoin="round"/>
+        ${thin}
+        <g class="ts-hover" visibility="hidden">
+          <line class="ts-vline" y1="${pt}" y2="${vBot}" stroke="#e5e7eb" stroke-opacity=".4" stroke-dasharray="4 4"/>
+          <rect class="ts-hbar" fill="#22d3ee" opacity=".75" rx="1"/>
+          <circle class="ts-cpt" r="4" fill="#9ca3af" stroke="#0b1220" stroke-width="2"/>
+          <circle class="ts-pt" r="5.5" fill="#22d3ee" stroke="#0b1220" stroke-width="2"/>
+        </g>
+        <rect class="ts-hit" x="${pl}" y="${pt}" width="${W - pl - pr}" height="${vBot - pt}" fill="transparent"/>
+      </svg>
+      <div class="pf-tip" hidden></div>
+      </div>
+      <div class="footnote">Median ${escapeHtml(B.metrics.find((m) => m.key === state.metric)?.label || state.metric)} per ${TS_GRAIN_LABEL[g].toLowerCase()} in the selected Time Period, with the same filters${d.compare ? '; the dashed line is all of Houston' : ' — select areas to compare them with all of Houston'}. Hollow dots: a ${TS_GRAIN_LABEL[g].toLowerCase()} cut by the period edge or with fewer than ${TS_MIN_N} ${word} (left out of the tiles). Point at the chart to read a ${TS_GRAIN_LABEL[g].toLowerCase()}.</div>`;
+    wireTimeSeries(host, d);
+  }
+
+  /** 4–6 round axis values covering [a, b] (1, 2, 2.5 or 5 × a power of ten). */
+  function tsTicks(a, b) {
+    if (!(b > a)) { const d0 = Math.abs(a) * 0.05 || 1; a -= d0; b += d0; }
+    const raw = (b - a) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const unit = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((u) => u >= raw);
+    const out = [];
+    for (let v = Math.floor(a / unit) * unit; v <= Math.ceil(b / unit) * unit + unit / 1e6; v += unit) out.push(+v.toFixed(10));
+    return out;
+  }
+
+  function tsGrainBar(d) {
+    const grains = (d && d.grains) || [];
+    if (!grains.length) return '';
+    return `<div class="ts-toolbar"><span>Step</span><div class="ts-grain">${grains.map((g) =>
+      `<button type="button" class="seg-btn${g === d.grain ? ' active' : ''}" data-ts-grain="${g}">${TS_GRAIN_LABEL[g]}</button>`).join('')}</div></div>`;
+  }
+
+  /** Step buttons and the hover readout (also on a pinned copy of the card). */
+  function wireTimeSeries(root, d) {
+    root.querySelectorAll('[data-ts-grain]').forEach((btn) => btn.addEventListener('click', () => {
+      if (d && btn.dataset.tsGrain === d.grain) return;
+      state.tsGrain = btn.dataset.tsGrain;
+      loadTimeSeries();
+    }));
+    const box = root.querySelector('.ts-chart');
+    if (!box || !d || d.status !== 'ok') return;
+    const svg = box.querySelector('svg');
+    const hit = box.querySelector('.ts-hit'), hover = box.querySelector('.ts-hover'), tip = box.querySelector('.pf-tip');
+    const [W, H, pl, pr, pt, pBot, vTop, vBot, lo, hi, step] = box.dataset.geo.split(',').map(Number);
+    const S = d.series, g = d.grain;
+    const x = (i) => pl + (i + 0.5) * step;
+    const y = (v) => pt + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (pBot - pt);
+    const maxN = Math.max(1, ...S.map((p) => p.count));
+    const fmt = (v) => formatValue(state.metric, v);
+    const word = d.countLabel || 'closings';
+    const show = (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const sx = ((ev.clientX - rect.left) / rect.width) * W;
+      const i = Math.max(0, Math.min(S.length - 1, Math.floor((sx - pl) / step)));
+      const p = S[i];
+      const px = x(i);
+      hover.setAttribute('visibility', 'visible');
+      const vl = hover.querySelector('.ts-vline'); vl.setAttribute('x1', px); vl.setAttribute('x2', px);
+      const dot = hover.querySelector('.ts-pt'), cdot = hover.querySelector('.ts-cpt'), hb = hover.querySelector('.ts-hbar');
+      dot.setAttribute('visibility', p.value != null ? 'visible' : 'hidden');
+      if (p.value != null) { dot.setAttribute('cx', px); dot.setAttribute('cy', y(p.value)); }
+      cdot.setAttribute('visibility', d.compare && p.city != null && p.cityCount >= TS_MIN_N ? 'visible' : 'hidden');
+      if (d.compare && p.city != null) { cdot.setAttribute('cx', px); cdot.setAttribute('cy', y(p.city)); }
+      const bw = Math.max(1, step * 0.72), h = (p.count / maxN) * (vh());
+      hb.setAttribute('x', px - bw / 2); hb.setAttribute('width', bw);
+      hb.setAttribute('y', vBot - h); hb.setAttribute('height', h);
+      const prev = S[i - d.yoySteps];
+      const yoy = prev ? tsChange(prev.value, p.value) : null;
+      const prem = d.compare ? tsChange(p.city, p.value) : null;
+      const unitWord = TS_GRAIN_LABEL[g].toLowerCase();
+      tip.innerHTML = `<div class="pf-tip-h">${tsLabel(p.period, g)}${p.partial ? ` <span class="pf-tip-m">(partial ${unitWord})</span>` : ''}</div>
+        <div><i style="background:#22d3ee"></i>${d.compare ? 'Selection' : 'All Houston'}: <b>${fmt(p.value)}</b>${yoy ? ` <span style="color:${tsTone(yoy.v)}">${yoy.text} YoY</span>` : ''}</div>
+        ${d.compare ? `<div><i style="background:#9ca3af"></i>All Houston: <b>${fmt(p.city)}</b>${prem ? ` <span class="pf-tip-m">· selection ${prem.text}</span>` : ''}</div>` : ''}
+        <div class="pf-tip-m">${p.count.toLocaleString()} ${word}${d.compare ? ` · Houston ${Number(p.cityCount || 0).toLocaleString()}` : ''}${p.count && p.count < TS_MIN_N ? ' · thin sample' : ''}</div>`;
+      tip.hidden = false;
+      const bx = box.getBoundingClientRect();
+      const left = (px / W) * rect.width + (rect.left - bx.left);
+      const flip = left > bx.width - 230;
+      tip.style.left = `${flip ? left - tip.offsetWidth - 14 : left + 14}px`;
+      const yv = p.value != null ? y(p.value) : pBot;
+      tip.style.top = `${Math.max(0, (yv / H) * rect.height - tip.offsetHeight / 2)}px`;
+    };
+    const vh = () => vBot - vTop - 2;
+    const hide = () => { hover.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+    hit.addEventListener('mousemove', show);
+    hit.addEventListener('mouseleave', hide);
+    hit.addEventListener('touchstart', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
+    hit.addEventListener('touchmove', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
   }
 
   // ── Top Areas — Forecast Comparison (Real_Stat's "Forecast Comparison —
@@ -2096,6 +2325,7 @@
     // The copied charts have no listeners: wire their hover again.
     if (body.querySelector('.pf-chart') && state.lastForecast) wireForecastHover(body, state.lastForecast);
     if (body.querySelector('.yb-wrap')) wireYearBuilt(body);
+    if (body.querySelector('.ts-chart') && state.lastTimeSeries) wireTimeSeries(body, state.lastTimeSeries);
   }
 
   function toggleMapWindow(card) {

@@ -378,6 +378,25 @@ def api_forecast(
     return JSONResponse(engine.prophet_forecast(metric, filters, period, boundary, selection))
 
 
+@app.get("/api/time-series")
+def api_time_series(
+    request: Request,
+    boundary: str = DEFAULT_BOUNDARY,
+    metric: str = DEFAULT_METRIC,
+    period: str = DEFAULT_PERIOD,
+    grain: str = "",
+):
+    """Time Series card: medians per week/month/quarter/year in the Time
+    Period, closings per bucket, and all of Houston for comparison."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
+    poly_ids = _selected_from_query(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    return JSONResponse(engine.time_series_detail(metric, filters, period, boundary, selection, grain))
+
+
 @app.get("/api/forecast-comparison")
 def api_forecast_comparison(
     request: Request,
@@ -419,7 +438,6 @@ def api_report(
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
-        f_series = pool.submit(engine.time_series, metric, filters, period, boundary, selection)
         f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
         # Market Health has its own window (last N days, as in Real_Stat),
         # independent of the report's period.
@@ -431,7 +449,6 @@ def api_report(
         f_series_all = pool.submit(engine.time_series, metric, filters, 'all', boundary, selection)
         f_monthly = pool.submit(engine.monthly_by_year, metric, filters, boundary, selection)
         stats = f_stats.result()
-        series = f_series.result()
         years = f_years.result()
         health = f_health.result()
         series_all = f_series_all.result()
@@ -450,7 +467,6 @@ def api_report(
     return JSONResponse({
         "stats": stats,
         "marketHealth": health,
-        "timeSeries": series,
         "forecast": engine.build_forecast(series_all),
         "monthly": monthly,
         "yearBuilt": years,
