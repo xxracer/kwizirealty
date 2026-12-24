@@ -611,7 +611,7 @@
     params.set('healthDays', String(state.healthDays));
     const data = await api('/api/report', params);
     renderMarketHealth(data.marketHealth);
-    renderSalesTaxRent(data.stats);
+    renderSalesTaxRent(data.stats, data.current);
     loadTimeSeries();
     loadForecastComparison();
     renderYearBuilt(data.yearBuilt);
@@ -706,11 +706,11 @@
     }
   }
 
-  function renderSalesTaxRent(s) {
+  function renderSalesTaxRent(s, cur) {
     const sales = `
       <div class="subpanel clickable" data-stp="sales" title="Click to enlarge">
-        <div class="h" style="color:#60a5fa">Sales</div>
-        <div style="display:flex;flex-direction:column;gap:.375rem">
+        <div class="h" style="color:#60a5fa">Sold</div>
+        <div class="stp-rows">
           <div class="subrow"><span class="k">Properties</span><span class="v">${compact(s.count)}</span></div>
           <div class="subrow"><span class="k">Avg Sale Price</span><span class="v">${money(s.avgSale)}</span></div>
           <div class="subrow"><span class="k">$/SqFt</span><span class="v">${money(s.avgSqft)}</span></div>
@@ -721,7 +721,7 @@
     const tax = s.taxCoverage > 0 ? `
       <div class="subpanel clickable" data-stp="tax" title="Click to enlarge">
         <div class="h" style="color:#fbbf24">Tax</div>
-        <div style="display:flex;flex-direction:column;gap:.375rem">
+        <div class="stp-rows">
           <div class="subrow"><span class="k">Avg Annual Tax</span><span class="v">${money(s.avgTaxAmount)}/yr</span></div>
           <div class="subrow"><span class="k">Avg Tax Rate</span><span class="v">${(s.avgTaxRate || 0).toFixed(2)}%</span></div>
           <div class="subrow"><span class="k">Data Coverage</span><span class="v">${Math.round(s.taxCoverage * 100)}%</span></div>
@@ -734,23 +734,52 @@
       </div>`;
     const rent = (s.rentCount > 0 && (s.medianRent || 0) > 0) ? `
       <div class="subpanel clickable" data-stp="rent" title="Click to enlarge">
-        <div class="h" style="color:#fb923c">Rent</div>
-        <div style="display:flex;flex-direction:column;gap:.375rem">
+        <div class="h" style="color:#fb923c">Rented</div>
+        <div class="stp-rows">
           <div class="subrow"><span class="k">Median Monthly Rent</span><span class="v">${money(s.medianRent)}/mo</span></div>
           ${s.medianRentPsf ? `<div class="subrow"><span class="k">Median Rent $/SqFt</span><span class="v">$${s.medianRentPsf.toFixed(2)}/sqft</span></div>` : ''}
           <div class="subrow"><span class="k">Annualized Rent</span><span class="v">${money((s.medianRent || 0) * 12)}/yr</span></div>
-          <div class="subrow"><span class="k">Rental Rows</span><span class="v">${compact(s.rentCount)}</span></div>
+          <div class="subrow"><span class="k">Leases</span><span class="v">${compact(s.rentCount)}</span></div>
         </div>
       </div>` : `
       <div class="subpanel clickable" data-stp="rent" title="Click to enlarge">
-        <div class="h" style="color:#fb923c">Rent</div>
+        <div class="h" style="color:#fb923c">Rented</div>
         <div class="empty">No rental records in this selection yet.</div>
       </div>`;
+    // Listings on the market now (current_sales / current_rentals): same
+    // fields as Sold and Rented, from list prices.
+    const row = (k, v) => `<div class="subrow"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+    const panel = (key, color, title, body) => `
+      <div class="subpanel clickable" data-stp="${key}" title="Click to enlarge">
+        <div class="h" style="color:${color}">${title}</div>${body}
+      </div>`;
+    const cs = cur && cur.sale, cr = cur && cur.rent;
+    const forSale = panel('forsale', '#a78bfa', 'For Sale', !cs
+      ? '<div class="empty">Current listings could not be loaded.</div>'
+      : !cs.count ? '<div class="empty">No homes for sale in this selection right now.</div>'
+      : `<div class="stp-rows">
+          ${row('Listings', compact(cs.count))}
+          ${row('Avg List Price', money(cs.avgPrice))}
+          ${row('$/SqFt', money(cs.avgSqft))}
+          ${row('Avg DOM', `${Math.round(cs.avgDom || 0)}d`)}
+          ${row('Total Volume', money(cs.totalVolume))}
+        </div>`);
+    const forRent = panel('forrent', '#f472b6', 'For Rent', !cr
+      ? '<div class="empty">Current listings could not be loaded.</div>'
+      : !cr.count ? `<div class="empty">${cr.typeFiltered
+        ? 'Rental listings carry no property type, so none match the Property Type filter.'
+        : 'No homes for rent in this selection right now.'}</div>`
+      : `<div class="stp-rows">
+          ${row('Median Monthly Rent', `${money(cr.medianRent)}/mo`)}
+          ${cr.medianRentPsf ? row('Median Rent $/SqFt', `$${cr.medianRentPsf.toFixed(2)}/sqft`) : ''}
+          ${row('Annualized Rent', `${money((cr.medianRent || 0) * 12)}/yr`)}
+          ${row('Listings', compact(cr.count))}
+        </div>`);
     $('#sales-tax-rent').innerHTML = `
       <div class="report-grid stp-grid">
-        ${sales}${tax}${rent}
+        ${sales}${forSale}${rent}${forRent}${tax}
       </div>
-      <div class="footnote">Rent values are REAL rental medians — never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
+      <div class="footnote">Sold and Rented: closings in the selected Time Period. For Sale and For Rent: listings on the market now (list prices, same filters, any period). Rented values are real lease medians, never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
     // Clicking a panel only enlarges it, for reading; it changes nothing else
     // (it used to recolour the map, which re-ran every other card).
     const host = $('#sales-tax-rent');

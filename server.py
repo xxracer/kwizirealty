@@ -438,6 +438,8 @@ def api_report(
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
+        # Listings on the market now (no period: they are today's listings).
+        f_current = pool.submit(engine.current_stats, filters, boundary, selection)
         f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
         # Market Health has its own window (last N days, as in Real_Stat),
         # independent of the report's period.
@@ -449,6 +451,7 @@ def api_report(
         f_series_all = pool.submit(engine.time_series, metric, filters, 'all', boundary, selection)
         f_monthly = pool.submit(engine.monthly_by_year, metric, filters, boundary, selection)
         stats = f_stats.result()
+        current = f_current.result()
         years = f_years.result()
         health = f_health.result()
         series_all = f_series_all.result()
@@ -466,6 +469,7 @@ def api_report(
 
     return JSONResponse({
         "stats": stats,
+        "current": current,
         "marketHealth": health,
         "forecast": engine.build_forecast(series_all),
         "monthly": monthly,

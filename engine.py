@@ -1400,6 +1400,66 @@ def area_stats(
     }
 
 
+def current_stats(filters: dict, boundary: str, selected_ids: list[int] | None = None) -> dict:
+    """Sales · Tax · Rent card: the listings on the market right now
+    (`current_sales` / `current_rentals`) for the selection.
+
+    Same filters and area rule as Market Health's active-listing inputs: the
+    property filters with the price range on the list price, and the selected
+    areas' poly_id. The Time Period does not apply (these are today's listings).
+    """
+    key = _cache_key("current-stats", filters, boundary, selected_ids)
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    col = _group_col(boundary)
+    if selected_ids is not None and (not selected_ids or not col):
+        area = "FALSE"
+    elif selected_ids is not None:
+        area = f"{col} IN ({', '.join(str(int(p)) for p in selected_ids)})"
+    else:
+        area = "TRUE"
+
+    def _row(sql):
+        try:
+            rows = fd.sql_rows(" ".join(sql.split()))
+            return (rows[0] or {}) if rows else {}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[engine] current listings stats failed: {exc}")
+            return None
+
+    lp = '"Original List Price"'   # active listings have no close price
+    sale = _row(
+        'SELECT count(*)::int AS n, avg("Original List Price") AS avg_price, '
+        'avg("Price Sq Ft List") FILTER (WHERE "Price Sq Ft List" > 0) AS avg_psf, '
+        'avg("CDOM") AS avg_dom, sum("Original List Price") AS volume '
+        f'FROM current_sales WHERE {area} AND ({_rs_prop_sql(filters, False, lp)})'
+    )
+    rent = _row(
+        'SELECT count(*)::int AS n, median("Original List Price") AS med_rent, '
+        'median("Price Sq Ft List") FILTER (WHERE "Price Sq Ft List" > 0) AS med_psf '
+        f'FROM current_rentals WHERE {area} AND ({_rs_prop_sql(filters, True, lp)})'
+    )
+    result = {
+        "sale": None if sale is None else {
+            "count": int(sale.get("n") or 0),
+            "avgPrice": _num(sale.get("avg_price")),
+            "avgSqft": _num(sale.get("avg_psf")),
+            "avgDom": _num(sale.get("avg_dom")),
+            "totalVolume": _num(sale.get("volume")) or 0.0,
+        },
+        "rent": None if rent is None else {
+            "count": int(rent.get("n") or 0),
+            "medianRent": _num(rent.get("med_rent")),
+            "medianRentPsf": _num(rent.get("med_psf")),
+            # Rental listings carry no property type, so that filter matches none.
+            "typeFiltered": bool((filters or {}).get("propertyTypes")),
+        },
+    }
+    _cache_put(key, result)
+    return result
+
+
 # ── Market Health (identical to Real_Stat.py get_market_health) ─────────────
 # Real_Stat scores four inputs 0–100 and takes a weighted average:
 #   Months of Inventory 30% · Days on Market 40% · List-to-Sale 20% · Volume 10%
