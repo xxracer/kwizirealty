@@ -1193,8 +1193,12 @@ def _admin_or_enterprise(request: Request) -> dict:
 
 @app.get("/api/ads")
 def api_ads():
-    """Active campaigns — the map page renders them by placement."""
-    return JSONResponse({"ads": ads.list_ads(active_only=True)})
+    """Campaigns live now — the map page renders them by placement. Never
+    cached, so a deactivated or deleted banner is gone on the next page load."""
+    return JSONResponse(
+        {"ads": ads.list_ads(active_only=True)},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/admin/ads")
@@ -1225,6 +1229,7 @@ async def admin_ad_create(request: Request):
         filename=media.filename or "ad.bin",
         content_type=media.content_type or "",
         beneficiary=str(form.get("beneficiaryName") or ""),
+        end_date=str(form.get("endDate") or ""),
     ))
 
 
@@ -1241,6 +1246,20 @@ async def admin_ad_placement(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
     body = await request.json()
     ads.set_placement(str(body.get("id") or ""), str(body.get("placement") or "corner"))
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/admin/ads/update")
+async def admin_ad_update(request: Request):
+    """Change status, placement and/or end date of an existing campaign."""
+    admin.verify_admin(request.headers.get("authorization"))
+    body = await request.json()
+    ads.update_ad(
+        str(body.get("id") or ""),
+        status=body.get("status"),
+        placement=body.get("placement"),
+        end_date=body.get("endDate"),
+    )
     return JSONResponse({"ok": True})
 
 

@@ -389,8 +389,11 @@ def _fs_decode(value):
     return next(iter(value.values())) if value else None
 
 
-def fs_write(collection: str, doc_id: str | None, fields: dict, merge: bool = False) -> str:
-    """Create/replace (merge=False) or patch (merge=True) a Firestore doc."""
+def fs_write(collection: str, doc_id: str | None, fields: dict, merge: bool = False,
+             must_exist: bool = False) -> str:
+    """Create/replace (merge=False) or patch (merge=True) a Firestore doc.
+    ``must_exist`` refuses to create the doc (a patch to a wrong id fails
+    instead of leaving a stray document behind)."""
     base = (
         f"https://firestore.googleapis.com/v1/projects/{PROJECT}"
         f"/databases/(default)/documents/{collection}"
@@ -404,6 +407,8 @@ def fs_write(collection: str, doc_id: str | None, fields: dict, merge: bool = Fa
                 for k in fields
             )
             url += "?" + mask
+        if must_exist:
+            url += ("&" if "?" in url else "?") + "currentDocument.exists=true"
         method = "PATCH"
     else:
         url = base
