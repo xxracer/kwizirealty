@@ -899,3 +899,20 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .tour-actions .btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
 .tour-actions .btn.primary:hover { background: #1d4ed8; }
 .tour-actions .btn[hidden] { display: none; }
+
+/* Time Series card */
+.ts-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; margin-bottom: .5rem;
+  font-size: 10px; color: #6b7280; text-transform: uppercase; font-weight: 700; }
+.ts-grain { display: flex; gap: .2rem; background: var(--tile); border: 1px solid rgba(255,255,255,.08); border-radius: .45rem; padding: .15rem; }
+.ts-grain .seg-btn { padding: .15rem .55rem; font-size: 11px; text-transform: none; }
+.ts-tiles { margin-top: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; }
+.ts-tiles .sc { line-height: 1.3; }
+.ts-vs { margin: .55rem 0 .1rem; padding: .45rem .6rem; border-radius: .5rem; background: rgba(34,211,238,.06);
+  border: 1px solid rgba(34,211,238,.18); font-size: 11.5px; color: #d1d5db; line-height: 1.6; }
+.ts-vs b { color: #fff; }
+.ts-vs-k { display: inline-block; min-width: 10.5em; color: #6b7280; font-size: 10px; text-transform: uppercase; font-weight: 700; margin-right: .35rem; }
+.ts-legend { margin: .55rem 0 .2rem; }
+.ts-chart { position: relative; }
+.ts-hit { cursor: crosshair; }
+#time-series.ts-busy { opacity: .55; transition: opacity .15s; }
+@media (max-width: 640px) { .ts-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

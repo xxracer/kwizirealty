@@ -18,6 +18,7 @@ which the map draws and the report reads.
 """
 
 import json
+from datetime import datetime, timedelta, timezone
 import math
 import os
 import threading
@@ -1950,6 +1951,112 @@ def time_series(metric_key: str, filters: dict, period: str, boundary: str,
         {"period": str(r.get("yr")), "value": _num(r.get("med")), "count": int(r.get("n") or 0)}
         for r in rows
     ]
+
+
+# Time Series card: the grains it offers for each Time Period, and the default.
+TS_GRAINS = ("week", "month", "quarter", "year")
+TS_YOY_STEPS = {"week": 52, "month": 12, "quarter": 4, "year": 1}
+
+
+def ts_grains_for(period: str) -> tuple[list[str], str]:
+    """(grains offered, default grain) for a Time Period."""
+    if period in ("30d", "90d"):
+        return ["week", "month"], "week"
+    if period in ("6m", "ytd", "1y"):
+        return ["week", "month", "quarter"], "month"
+    return ["month", "quarter", "year"], "month"
+
+
+def time_series_detail(metric_key: str, filters: dict, period: str, boundary: str,
+                       selected_ids: list[int] | None = None, grain: str = "") -> dict:
+    """Time Series card: the metric's median per week/month/quarter/year inside
+    the report's Time Period, with the number of closings per bucket.
+
+    With a selection, the same buckets are also computed for ALL of Houston
+    (same filters and period, no area restriction) so the card can show how
+    the selected areas compare with the whole market.
+    """
+    metric = METRIC_BY_KEY.get(metric_key)
+    if not metric:
+        return {"status": "nodata", "message": "Unknown metric."}
+    grains, default = ts_grains_for(period)
+    grain = grain if grain in grains else default
+
+    key = _cache_key("ts-detail", metric_key, filters, period, boundary, selected_ids, grain)
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+
+    where, _ = _filter_sql(filters)
+    kind = _kind_clause(metric)
+    if kind:
+        where += f" AND {kind}"
+    per = _period_sql(period)
+    if per:
+        where += f" AND {per}"
+    expr = _metric_expr(metric)
+    col = _group_col(boundary)
+    # Close dates are stored as UTC midnight: bucket them in UTC, or a Jan 1
+    # sale lands in December in a session running in Houston time.
+    bucket = f"date_trunc('{grain}', timezone('UTC', to_timestamp(close_date_ts / 1000.0)))::DATE"
+    base = f"FROM {SOURCE} WHERE {where} AND close_date_ts > 0 AND {expr} IS NOT NULL"
+    compare = selected_ids is not None
+    if compare:
+        sel = _selection_sql(col, selected_ids)
+        cond = sel[len(" AND "):] if sel else "TRUE"
+        sql = (
+            f"SELECT {bucket} AS b, "
+            f"quantile_cont({expr}, 0.5) FILTER (WHERE {cond}) AS med, "
+            f"count(*) FILTER (WHERE {cond})::int AS n, "
+            f"quantile_cont({expr}, 0.5) AS city_med, count(*)::int AS city_n "
+            f"{base} GROUP BY 1 ORDER BY 1"
+        )
+    else:
+        sql = (f"SELECT {bucket} AS b, quantile_cont({expr}, 0.5) AS med, count(*)::int AS n "
+               f"{base} GROUP BY 1 ORDER BY 1")
+    rows = fd.sql_rows(sql)
+
+    # A bucket cut by the window edge (a rolling window starting mid-month, or
+    # the month still in progress) holds fewer days than the others.
+    win = period_window(period, reference_date())
+    ref = reference_date()
+    start_day = (datetime.fromtimestamp(win["startTs"] / 1000, tz=timezone.utc).date()
+                 if win["startTs"] is not None else None)
+    end_day = ref.date() if hasattr(ref, "date") else None
+
+    def next_bucket(d):
+        if grain == "week":
+            return d + timedelta(days=7)
+        months = {"month": 1, "quarter": 3, "year": 12}[grain]
+        m = d.month - 1 + months
+        return d.replace(year=d.year + m // 12, month=m % 12 + 1, day=1)
+
+    series = []
+    for r in rows:
+        b = r.get("b")
+        if b is None:
+            continue
+        b = b if hasattr(b, "year") else datetime.strptime(str(b)[:10], "%Y-%m-%d").date()
+        last_day = next_bucket(b) - timedelta(days=1)
+        partial = bool((start_day and b < start_day) or (end_day and last_day > end_day))
+        pt = {"period": b.isoformat(), "value": _num(r.get("med")),
+              "count": int(r.get("n") or 0), "partial": partial}
+        if compare:
+            pt["city"] = _num(r.get("city_med"))
+            pt["cityCount"] = int(r.get("city_n") or 0)
+        series.append(pt)
+
+    if not any(p["value"] is not None for p in series):
+        result = {"status": "nodata", "grain": grain, "grains": grains,
+                  "message": "No closings match this selection in the selected Time Period."}
+    else:
+        result = {
+            "status": "ok", "metric": metric_key, "grain": grain, "grains": grains,
+            "yoySteps": TS_YOY_STEPS[grain], "compare": compare, "series": series,
+            "countLabel": "leases" if metric["kind"] == "rent" else "closings",
+        }
+    _cache_put(key, result)
+    return result
 
 
 def monthly_by_year(metric_key: str, filters: dict, boundary: str,
