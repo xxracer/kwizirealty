@@ -9,6 +9,7 @@
   --accent: #7ef29d;          /* brand green */
   --accent-ink: #04130a;
   --blue: #60a5fa;
+  --red: #e0241f;             /* logo red */
   --radius: 14px;
   --shadow: 0 24px 60px rgba(0, 0, 0, .55);
 }
@@ -168,4 +169,55 @@ figcaption b { display: block; color: #fff; font-size: 1.05rem; margin-bottom: .
 .footer p { width: 100%; color: #6b7686; font-size: 13px; }
 @media (min-width: 900px) { .footer p { width: auto; } }
 
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .tile, .btn { transition: none; } }
+/* ── the pack (logo section) ─────────────────────────────────────────────── */
+.brand-band { position: relative; overflow: hidden; border-top: 1px solid var(--line);
+  background: radial-gradient(55% 60% at 22% 50%, rgba(224, 36, 31, .13), transparent 70%), var(--bg-2); }
+.brand-grid { display: grid; gap: 40px; align-items: center; }
+@media (min-width: 900px) { .brand-grid { grid-template-columns: .95fr 1.05fr; gap: 64px; } }
+.logo-wrap { position: relative; max-width: 440px; width: 100%; margin: 0 auto; }
+.logo-glow { position: absolute; inset: 12% 10% 6%; border-radius: 50%; filter: blur(48px);
+  background: radial-gradient(circle, rgba(224, 36, 31, .45), rgba(224, 36, 31, 0) 70%); }
+.logo-big { position: relative; width: 100%; filter: drop-shadow(0 26px 40px rgba(0, 0, 0, .6));
+  transform: perspective(900px) rotateX(var(--tilt, 0deg)); transition: transform .2s linear; }
+.anim .logo-wrap.in .logo-big { animation: bob 6s ease-in-out 1.2s infinite; }
+.anim .logo-wrap.in .logo-glow { animation: glow 6s ease-in-out 1.2s infinite; }
+@keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -10px; } }
+@keyframes glow { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
+.brand-copy h2 { font-size: clamp(1.75rem, 3.4vw, 2.6rem); font-weight: 800; }
+.brand-copy h2 em { font-style: normal; color: var(--red); }
+.brand-copy .eyebrow { color: var(--red); }
+.acro { list-style: none; margin: 1.8rem 0 0; padding: 0; display: grid; gap: 10px; }
+@media (min-width: 560px) { .acro { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.acro li { display: flex; gap: .9rem; align-items: flex-start; padding: .85rem 1rem; border-radius: 12px;
+  background: rgba(15, 22, 34, .8); border: 1px solid var(--line); transition: border-color .2s, transform .2s; }
+.acro li:hover { border-color: rgba(224, 36, 31, .5); transform: translateY(-2px); }
+.acro b { flex: none; min-width: 2.1rem; font: 900 1.9rem/1 Impact, "Arial Narrow", system-ui, sans-serif; color: var(--red);
+  letter-spacing: .02em; }
+.acro b i { font-style: normal; }
+.acro span { color: var(--muted); font-size: .93rem; line-height: 1.45; }
+.acro strong { display: block; color: #fff; font-size: 1rem; }
+.cta-logo { width: 120px; margin: 0 auto 1.4rem; filter: drop-shadow(0 12px 24px rgba(0, 0, 0, .5)); }
+
+/* ── scroll animation ────────────────────────────────────────────────────── */
+.progress { position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 60; transform-origin: 0 50%; transform: scaleX(0);
+  background: linear-gradient(90deg, var(--red), var(--accent)); pointer-events: none; }
+.nav-links a { position: relative; transition: color .2s; }
+.nav-links a.active { color: var(--text); }
+.nav-links a::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: 2px;
+  background: var(--accent); transform: scaleX(0); transition: transform .25s; }
+.nav-links a.active::after { transform: scaleX(1); }
+/* Only when JS turned motion on; without it everything is simply visible. */
+.anim [data-reveal] { opacity: 0; transform: translateY(28px);
+  transition: opacity .8s cubic-bezier(.2, .7, .2, 1), transform .8s cubic-bezier(.2, .7, .2, 1); transition-delay: var(--d, 0ms); }
+.anim [data-reveal="left"] { transform: translateX(-48px); }
+.anim [data-reveal="right"] { transform: translateX(48px); }
+.anim [data-reveal="zoom"] { transform: scale(.86) rotate(-3deg); }
+.anim [data-reveal].in { opacity: 1; transform: none; }
+.anim .chat [data-reveal] { transform: translateY(14px) scale(.96); }
+.anim .chat [data-reveal].in { transform: none; }
+.anim .hero [data-reveal] { transition-duration: 1s; }
+.anim .shot img, .anim .gallery img, .anim .duo img { transition: transform .6s cubic-bezier(.2, .7, .2, 1); }
+.shot:hover img, .gallery figure:hover img, .duo figure:hover img { transform: scale(1.015); }
+.float-card { will-change: translate; }
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .tile, .btn, .acro li { transition: none; } }
