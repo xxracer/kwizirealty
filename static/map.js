@@ -2187,10 +2187,21 @@
     $('#search-go').addEventListener('click', run);
   }
 
+  /** Show the applied Property Type choice (after a reset, a saved session or the assistant). */
+  function syncPropertyTypeSelect() {
+    const pt = $('#sel-property-type');
+    if (!pt) return;
+    const v = (state.applied.propertyTypes || [])[0];
+    const key = !v ? 'single-family' : ['single-family', 'all', 'other'].includes(v) ? v
+      : (/Free Standing|Single Family Detached/.test(v) ? 'single-family' : 'other');
+    pt.value = key;
+  }
+
   function initReset() {
     $('#reset-all').addEventListener('click', () => {
       state.draft = JSON.parse(JSON.stringify(B.defaultFilters));
       state.applied = JSON.parse(JSON.stringify(B.defaultFilters));
+      syncPropertyTypeSelect();
       state.period = B.defaultPeriod;
       state.metric = B.defaultMetric;
       state.boundary = B.defaultBoundary;
@@ -2242,8 +2253,9 @@
       const pt = $('#sel-property-type');
       // Fixed choices (see the template): sales are typed by Property Type,
       // rentals by Property Sub Type; the server folds both into these.
+      syncPropertyTypeSelect();
       pt.addEventListener('change', () => {
-        state.draft.propertyTypes = pt.value === 'any' ? [] : [pt.value];
+        state.draft.propertyTypes = [pt.value];       // "all" is explicit: the default is single-family
         markDirty();
       });
       fill($('#sel-cities'), cities.values, 'count-cities');
@@ -2597,6 +2609,7 @@
           const sel = document.querySelector(`select[data-filter="${k}"]`);
           if (sel) sel.value = String(v);
         });
+        syncPropertyTypeSelect();
         await refreshAll();
       } else if (a.type === 'select_areas') {
         const idx = (a.poly_ids || []).map(Number).filter((pid) => state.features[pid]);

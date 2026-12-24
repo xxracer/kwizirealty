@@ -144,15 +144,16 @@ RS_BOUNDARIES = {
 # Home type filter. Sales describe the home in "Property Type" (Free Standing,
 # Patio Home, Duplex, ...; sometimes several), rentals in "Property Sub Type"
 # (Single Family Detached, Townhouse Condominium, ...). Both are folded into
-# one choice: single-family homes, or everything else.
+# one choice: single-family homes (the default), everything else, or all.
 HOME_TYPES = {"single-family": "Single-family homes", "other": "Other types"}
+HOME_TYPE_ALL = "all"
 
 
 def _home_type_key(value) -> str:
     """A filter value as a HOME_TYPES key (old saved sessions stored raw
     Property Type values such as "Free Standing")."""
     v = str(value or "").strip()
-    if v in HOME_TYPES:
+    if v in HOME_TYPES or v == HOME_TYPE_ALL:
         return v
     return "single-family" if ("Free Standing" in v or v == "Single Family Detached") else "other"
 
@@ -160,7 +161,7 @@ def _home_type_key(value) -> str:
 def _home_type_sql(values, type_col: str, sub_type_col: str) -> str:
     """SQL condition for the Property Type filter, or "" for no filter."""
     keys = {_home_type_key(v) for v in (values or [])}
-    if not keys or keys >= set(HOME_TYPES):
+    if not keys or HOME_TYPE_ALL in keys or keys >= set(HOME_TYPES):
         return ""
     single = (f"(coalesce(CAST({type_col} AS VARCHAR), '') LIKE '%Free Standing%' "
               f"OR coalesce(CAST({sub_type_col} AS VARCHAR), '') = 'Single Family Detached')")
