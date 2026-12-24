@@ -256,7 +256,7 @@
             <div class="grid2">
               <div>
                 <span class="label">Property Type</span>
-                <select id="sel-property-type" class="sm"><option value="any">All Types</option></select>
+                <select id="sel-property-type" class="sm" title="Sales: Property Type · Rentals: Property Sub Type"><option value="single-family" selected>Single-family homes</option><option value="all">All types</option><option value="other">Other types</option></select>
               </div>
               <div>
                 <span class="label">Pool</span>
@@ -284,7 +284,7 @@
                 <div style="display:flex;flex-direction:column;gap:.75rem">
                   <div><span class="label">Elementary <span class="opt-count" id="count-elementary"></span></span><select id="sel-elementary" class="sm" multiple size="5"></select></div>
                   <div><span class="label">Middle <span class="opt-count" id="count-middle"></span></span><select id="sel-middle" class="sm" multiple size="5"></select></div>
-                  <div><span class="label">District <span class="opt-count" id="count-high"></span></span><select id="sel-high" class="sm" multiple size="5"></select></div>
+                  <div><span class="label">High <span class="opt-count" id="count-high"></span></span><select id="sel-high" class="sm" multiple size="5"></select></div>
                 </div>
                 {% for rk, rl in [('elementaryRating','Elem Rating'),('middleRating','Middle Rating'),('highRating','High Rating')] %}
                 <div>
@@ -469,6 +469,16 @@
             </div>
 
             <div class="report-cards" id="report-cards">
+              <div class="card accent" data-card="market-overview" style="color:#60a5fa">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#60a5fa"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></div>
+                    <h3 class="card-title">Houston Market Overview</h3>
+                  </div>
+                </div>
+                <div class="card-body" id="market-overview"></div>
+              </div>
+
               <div class="card accent" data-card="market-health" style="color:#f472b6">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
@@ -487,6 +497,26 @@
                   </div>
                 </div>
                 <div class="card-body" id="sales-tax-rent"></div>
+              </div>
+
+              <div class="card accent" data-card="rental-yield" style="color:#34d399">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M14.5 12.5h-3a1.5 1.5 0 0 0 0 3h1a1.5 1.5 0 0 1 0 3h-3"/><path d="M12 11v1.5M12 18.5V20"/></svg></div>
+                    <h3 class="card-title">Rental Yield &amp; Cash Flow</h3>
+                  </div>
+                </div>
+                <div class="card-body" id="rental-yield"></div>
+              </div>
+
+              <div class="card accent" data-card="deal-finder" style="color:#fbbf24">
+                <div class="card-head">
+                  <div style="display:flex;align-items:center;gap:.5rem">
+                    <div class="card-icon" style="color:#fbbf24"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></div>
+                    <h3 class="card-title">Deal Finder</h3>
+                  </div>
+                </div>
+                <div class="card-body" id="deal-finder"></div>
               </div>
 
               <div class="card accent" data-card="time-series" style="color:#22d3ee">
