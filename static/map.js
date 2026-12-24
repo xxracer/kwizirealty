@@ -463,19 +463,25 @@
     const map = state.map;
     if (!map) return;
     const hint = $('#tool-hint');
+    if (state.cancelDrawing) state.cancelDrawing();        // switching tools drops a half-drawn shape
+    // The drawing overlay is display-only (pointer-events: none): the tool
+    // buttons, the zoom buttons and the mouse wheel keep working with any
+    // tool. Only the gestures that would fight a drawing are paused.
     if (tool === 'select') {
       map.dragPan.enable();
+      map.doubleClickZoom.enable();
+      map.boxZoom.enable();
       hint.hidden = true;
-      canvas().style.pointerEvents = 'none';
       map.getCanvas().style.cursor = '';
     } else {
       map.dragPan.disable();
-      canvas().style.pointerEvents = 'auto';
-      canvas().style.cursor = 'crosshair';
+      map.doubleClickZoom.disable();
+      map.boxZoom.disable();
+      map.getCanvas().style.cursor = 'crosshair';
       hint.hidden = false;
       hint.textContent = tool === 'box'
-        ? 'Click and drag on the map to draw a selection box'
-        : 'Draw a freehand shape to select areas inside';
+        ? 'Click and drag on the map to draw a selection box · scroll to zoom · Esc to stop'
+        : 'Draw a freehand shape to select areas inside · scroll to zoom · Esc to stop';
     }
   }
 
@@ -486,8 +492,10 @@
   function initDrawCanvas() {
     const c = document.createElement('canvas');
     c.id = 'draw-canvas';
+    // Display-only: it never receives the mouse, so it cannot hide the tool
+    // buttons, the zoom buttons or the wheel from the map (it used to).
     Object.assign(c.style, {
-      position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: 600,
+      position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: 400,
     });
     $('.map-host').appendChild(c);
     const resize = () => {
@@ -499,42 +507,66 @@
     window.addEventListener('resize', resize);
     state.resizeCanvas = resize;
 
-    let drawing = false, start = null, current = null, lasso = [];
+    const map = state.map;
     const ctx = c.getContext('2d');
     const clear = () => ctx.clearRect(0, 0, c.width, c.height);
-    const pos = (e) => {
-      const r = c.getBoundingClientRect();
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    // The shape is stored as map coordinates, so zooming or panning while
+    // drawing keeps it on the same streets.
+    let drawing = false, pointerId = null, startLL = null, curLL = null, lassoLL = [];
+    const toLL = (e) => {
+      const r = map.getCanvas().getBoundingClientRect();
+      return map.unproject([e.clientX - r.left, e.clientY - r.top]);
     };
-    c.addEventListener('mousedown', (e) => {
-      if (state.tool === 'select') return;
-      e.preventDefault(); drawing = true;
-      start = pos(e); current = start; lasso = [start];
-    });
-    c.addEventListener('mousemove', (e) => {
-      if (!drawing || state.tool === 'select') return;
-      e.preventDefault(); current = pos(e);
+    const px = (ll) => map.project(ll);
+
+    const redraw = () => {
       clear();
+      if (!drawing || !startLL || !curLL) return;
       ctx.save(); ctx.strokeStyle = '#2c7be5'; ctx.lineWidth = 2; ctx.setLineDash([5, 3]);
       ctx.fillStyle = 'rgba(44,123,229,.12)';
       if (state.tool === 'box') {
-        const x = Math.min(start.x, current.x), y = Math.min(start.y, current.y);
-        const w = Math.abs(current.x - start.x), h = Math.abs(current.y - start.y);
+        const a0 = px(startLL), a1 = px(curLL);
+        const x = Math.min(a0.x, a1.x), y = Math.min(a0.y, a1.y);
+        const w = Math.abs(a1.x - a0.x), h = Math.abs(a1.y - a0.y);
         ctx.strokeRect(x, y, w, h); ctx.fillRect(x, y, w, h);
-      } else {
-        lasso.push(current);
-        ctx.beginPath(); ctx.moveTo(lasso[0].x, lasso[0].y);
-        for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x, lasso[i].y);
+      } else if (lassoLL.length) {
+        const pts = lassoLL.map(px);
+        ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
         ctx.closePath(); ctx.stroke(); ctx.fill();
       }
       ctx.restore();
+    };
+    const stop = () => {
+      drawing = false; pointerId = null; startLL = curLL = null; lassoLL = [];
+      clear();
+    };
+    state.cancelDrawing = stop;
+    map.on('move', () => { if (drawing) redraw(); });   // wheel zoom mid-drawing
+
+    const target = map.getCanvasContainer();
+    target.addEventListener('pointerdown', (e) => {
+      if (state.tool === 'select' || e.button !== 0) return;
+      if (drawing) { stop(); return; }                   // a second finger: give the gesture to the map
+      e.preventDefault();
+      drawing = true; pointerId = e.pointerId;
+      startLL = curLL = toLL(e); lassoLL = [startLL];
     });
-    const finish = () => {
-      if (!drawing) return;
-      drawing = false;
-      if (state.tool === 'box') {
-        const x0 = Math.min(start.x, current.x), y0 = Math.min(start.y, current.y);
-        const x1 = Math.max(start.x, current.x), y1 = Math.max(start.y, current.y);
+    window.addEventListener('pointermove', (e) => {
+      if (!drawing || e.pointerId !== pointerId || state.tool === 'select') return;
+      curLL = toLL(e);
+      if (state.tool === 'lasso') lassoLL.push(curLL);
+      redraw();
+    });
+    const finish = (e) => {
+      if (!drawing || (e && e.pointerId !== pointerId)) return;
+      const tool = state.tool;
+      const a0 = px(startLL), a1 = px(curLL || startLL);
+      const lasso = lassoLL.map(px);
+      stop();
+      if (tool === 'box') {
+        const x0 = Math.min(a0.x, a1.x), y0 = Math.min(a0.y, a1.y);
+        const x1 = Math.max(a0.x, a1.x), y1 = Math.max(a0.y, a1.y);
         if (x1 - x0 >= 4 && y1 - y0 >= 4) {
           state.centroids.forEach((ll, i) => {
             if (!ll) return;
@@ -542,18 +574,23 @@
             if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) state.selected.add(i);
           });
         }
-      } else if (lasso.length >= 3) {
+      } else if (tool === 'lasso' && lasso.length >= 3) {
         state.centroids.forEach((ll, i) => {
           if (!ll) return;
           const p = state.map.project(ll);
           if (pointInPolygon(p.x, p.y, lasso)) state.selected.add(i);
         });
       }
-      clear(); syncSelection();
+      syncSelection();
       if (state.selected.size) setTool('select');
     };
-    c.addEventListener('mouseup', (e) => { e.preventDefault(); finish(); });
-    c.addEventListener('mouseleave', () => { if (drawing) finish(); });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', () => stop());
+    window.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || state.tool === 'select') return;
+      stop();
+      setTool('select');
+    });
   }
 
   function pointInPolygon(px, py, poly) {
