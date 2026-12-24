@@ -918,8 +918,11 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 @media (max-width: 640px) { .ts-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Sales · Tax · Rent: click a panel to enlarge it */
-.stp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.stp-grid.has-focus { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stp-rows { display: flex; flex-direction: column; gap: .375rem; }
+/* Tax spans the row under the four sold / listed panels, its figures in two columns. */
+.stp-grid [data-stp="tax"] { grid-column: 1 / -1; }
+.stp-grid [data-stp="tax"] .stp-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .375rem 1.5rem; }
 .stp-grid .subpanel.focused { grid-column: 1 / -1; order: -1; padding: 1rem 1.15rem; border-color: rgba(255,255,255,.18); }
 .stp-grid .subpanel.focused .h { font-size: 13px; margin-bottom: .75rem; }
 .stp-grid .subpanel.focused .subrow { padding: .2rem 0; }
