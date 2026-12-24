@@ -256,7 +256,7 @@
             <div class="grid2">
               <div>
                 <span class="label">Property Type</span>
-                <select id="sel-property-type" class="sm"><option value="any">All Types</option></select>
+                <select id="sel-property-type" class="sm" title="Sales: Property Type · Rentals: Property Sub Type"><option value="single-family" selected>Single-family homes</option><option value="all">All types</option><option value="other">Other types</option></select>
               </div>
               <div>
                 <span class="label">Pool</span>
@@ -284,7 +284,7 @@
                 <div style="display:flex;flex-direction:column;gap:.75rem">
                   <div><span class="label">Elementary <span class="opt-count" id="count-elementary"></span></span><select id="sel-elementary" class="sm" multiple size="5"></select></div>
                   <div><span class="label">Middle <span class="opt-count" id="count-middle"></span></span><select id="sel-middle" class="sm" multiple size="5"></select></div>
-                  <div><span class="label">District <span class="opt-count" id="count-high"></span></span><select id="sel-high" class="sm" multiple size="5"></select></div>
+                  <div><span class="label">High <span class="opt-count" id="count-high"></span></span><select id="sel-high" class="sm" multiple size="5"></select></div>
                 </div>
                 {% for rk, rl in [('elementaryRating','Elem Rating'),('middleRating','Middle Rating'),('highRating','High Rating')] %}
                 <div>

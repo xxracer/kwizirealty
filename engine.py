@@ -112,6 +112,7 @@ _SOURCE_COLS = """
     "School High" AS highschools,
     "Market Area" AS market_area,
     "Property Type" AS property_type,
+    "Property Sub Type" AS property_sub_type,
     "Pool Private" AS pool,
     "Latitude" AS lat,
     "Longitude" AS lng,
@@ -138,6 +139,33 @@ RS_BOUNDARIES = {
 }
 
 # ── SQL helpers ──────────────────────────────────────────────────────────────
+
+
+# Home type filter. Sales describe the home in "Property Type" (Free Standing,
+# Patio Home, Duplex, ...; sometimes several), rentals in "Property Sub Type"
+# (Single Family Detached, Townhouse Condominium, ...). Both are folded into
+# one choice: single-family homes (the default), everything else, or all.
+HOME_TYPES = {"single-family": "Single-family homes", "other": "Other types"}
+HOME_TYPE_ALL = "all"
+
+
+def _home_type_key(value) -> str:
+    """A filter value as a HOME_TYPES key (old saved sessions stored raw
+    Property Type values such as "Free Standing")."""
+    v = str(value or "").strip()
+    if v in HOME_TYPES or v == HOME_TYPE_ALL:
+        return v
+    return "single-family" if ("Free Standing" in v or v == "Single Family Detached") else "other"
+
+
+def _home_type_sql(values, type_col: str, sub_type_col: str) -> str:
+    """SQL condition for the Property Type filter, or "" for no filter."""
+    keys = {_home_type_key(v) for v in (values or [])}
+    if not keys or HOME_TYPE_ALL in keys or keys >= set(HOME_TYPES):
+        return ""
+    single = (f"(coalesce(CAST({type_col} AS VARCHAR), '') LIKE '%Free Standing%' "
+              f"OR coalesce(CAST({sub_type_col} AS VARCHAR), '') = 'Single Family Detached')")
+    return single if "single-family" in keys else f"(NOT {single})"
 
 
 def _sql_escape(value) -> str:
@@ -225,9 +253,9 @@ def _filter_sql(f: dict) -> tuple[str, list]:
     if rent_cond:
         parts.append(f"(listing_type IS DISTINCT FROM 'rent' OR ({rent_cond}))")
 
-    ptypes = f.get("propertyTypes") or []
-    if ptypes:
-        parts.append("property_type IN (" + ", ".join(_sql_escape(p) for p in ptypes) + ")")
+    home = _home_type_sql(f.get("propertyTypes"), "property_type", "property_sub_type")
+    if home:
+        parts.append(home)
 
     pool = f.get("pool", "any")
     if pool == "yes":
@@ -1452,8 +1480,6 @@ def current_stats(filters: dict, boundary: str, selected_ids: list[int] | None =
             "count": int(rent.get("n") or 0),
             "medianRent": _num(rent.get("med_rent")),
             "medianRentPsf": _num(rent.get("med_psf")),
-            # Rental listings carry no property type, so that filter matches none.
-            "typeFiltered": bool((filters or {}).get("propertyTypes")),
         },
     }
     _cache_put(key, result)
@@ -1492,15 +1518,12 @@ def investor_yield(filters: dict, period: str, boundary: str,
     """Rental Yield & Cash Flow card: median sale price, rent, tax and HOA per
     bedroom group (and for all homes) in the Time Period. The yields and the
     cash flow are computed in the browser from these and the user's inputs.
-
-    Rentals carry no property type, so the rent side ignores that filter.
     """
     key = _cache_key("inv-yield", filters, period, boundary, selected_ids)
     hit = _cache_get(key)
     if hit is not None:
         return hit
     area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
-    rent_filters = dict(filters or {}, propertyTypes=[])
     sale_rows = fd.sql_rows(" ".join(f"""
         SELECT GROUPING({_BED_SQL}) AS tot, {_BED_SQL} AS g, count(*)::int AS n,
           median("Close Price") AS price, median("SF") AS sf,
@@ -1513,7 +1536,7 @@ def investor_yield(filters: dict, period: str, boundary: str,
     rent_rows = fd.sql_rows(" ".join(f"""
         SELECT GROUPING({_BED_SQL}) AS tot, {_BED_SQL} AS g, count(*)::int AS n,
           median("Close Price") AS rent, median("SF") AS sf
-        FROM rentals WHERE {area} AND {dates} AND "Close Price" > 0 AND ({_rs_prop_sql(rent_filters, True)})
+        FROM rentals WHERE {area} AND {dates} AND "Close Price" > 0 AND ({_rs_prop_sql(filters, True)})
         GROUP BY GROUPING SETS (({_BED_SQL}), ())""".split()))
 
     def _pick(rows, k):
@@ -1535,7 +1558,7 @@ def investor_yield(filters: dict, period: str, boundary: str,
             "hoaMonth": (_num(a.get("hoa_year")) or 0.0) / 12.0,
         })
     result = {"status": "ok" if groups[0]["salesN"] and groups[0]["rentN"] else "nodata",
-              "groups": groups, "typeFilterIgnored": bool((filters or {}).get("propertyTypes"))}
+              "groups": groups}
     _cache_put(key, result)
     return result
 
@@ -1722,7 +1745,9 @@ def _rs_prop_sql(f: dict, rental: bool, price_col: str = '"Close Price"') -> str
         if vals:
             cs.append(f'"{col}" IN (' + ", ".join(_sql_escape(v) for v in vals) + ")")
 
-    _in("Property Type", "propertyTypes")
+    home = _home_type_sql(f.get("propertyTypes"), '"Property Type"', '"Property Sub Type"')
+    if home:
+        cs.append(home)
     _in("City/Location", "cities")
     _in("School District", "schoolDistricts")
     _in("School Elementary", "elementary")
