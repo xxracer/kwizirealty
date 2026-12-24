@@ -1619,6 +1619,28 @@ def deal_finder(filters: dict, period: str, boundary: str,
     return result
 
 
+def home_stats() -> dict:
+    """Home page: the size of the data behind the app (all home types)."""
+    key = _cache_key("home-stats")
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    rows = fd.sql_rows(" ".join("""SELECT
+        (SELECT count(*) FROM sales WHERE "Close Price" > 0)::int AS sold,
+        (SELECT count(*) FROM rentals WHERE "Close Price" > 0)::int AS leased,
+        (SELECT count(*) FROM current_sales)::int AS for_sale,
+        (SELECT count(*) FROM current_rentals)::int AS for_rent,
+        (SELECT min(year("Close Date")) FROM sales WHERE "Close Price" > 0) AS first_year,
+        (SELECT max("Close Date") FROM sales WHERE "Close Price" > 0) AS last_date""".split()))
+    r = rows[0] if rows else {}
+    result = {"sold": int(r.get("sold") or 0), "leased": int(r.get("leased") or 0),
+              "forSale": int(r.get("for_sale") or 0), "forRent": int(r.get("for_rent") or 0),
+              "firstYear": int(r.get("first_year") or 0) or None,
+              "lastDate": str(r.get("last_date") or "")[:10] or None}
+    _cache_put(key, result)
+    return result
+
+
 def market_snapshot() -> dict:
     """Houston Market Overview card: all of Houston from our own MLS tables,
     no filters and no area selection — what is on the market now, and the
