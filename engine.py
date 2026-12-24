@@ -1460,6 +1460,142 @@ def current_stats(filters: dict, boundary: str, selected_ids: list[int] | None =
     return result
 
 
+# ── Investor cards: Rental Yield & Cash Flow, Deal Finder ───────────────────
+# Both read the raw shared tables (closed `sales` / `rentals`, active
+# `current_sales`) with Real_Stat's property filters, like Market Health.
+BED_GROUPS = [("b2", "≤2 beds"), ("b3", "3 beds"), ("b4", "4 beds"), ("b5", "5+ beds")]
+_BED_SQL = ('CASE WHEN "BR" IS NULL THEN NULL WHEN "BR" <= 2 THEN \'b2\' WHEN "BR" = 3 THEN \'b3\' '
+            'WHEN "BR" = 4 THEN \'b4\' ELSE \'b5\' END')
+# HOA fees come per year, month, quarter or half-year; this is the yearly amount.
+_HOA_YEAR_SQL = ('coalesce("Maint Fee Amt", 0) * CASE "Maint Fee Pay Schedule" WHEN \'Monthly\' THEN 12 '
+                 'WHEN \'Quarterly\' THEN 4 WHEN \'Bi-Annually\' THEN 2 ELSE 1 END')
+DEAL_MIN_BENCH = 5          # sold homes an area needs before its $/sqft is a benchmark
+DEAL_MAX_DISCOUNT = 0.6     # further below than this is almost always a data error (lot, shell, typo)
+
+
+def _raw_area(boundary: str, selected_ids: list[int] | None) -> str:
+    col = _group_col(boundary)
+    if selected_ids is None:
+        return "TRUE"
+    if not selected_ids or not col:
+        return "FALSE"
+    return f"{col} IN ({', '.join(str(int(p)) for p in selected_ids)})"
+
+
+def _raw_dates(period: str) -> str:
+    s, e = _rs_date_window(period)
+    return "TRUE" if s is None else f"\"Close Date\" >= '{s.date()}' AND \"Close Date\" <= '{e.date()}'"
+
+
+def investor_yield(filters: dict, period: str, boundary: str,
+                   selected_ids: list[int] | None = None) -> dict:
+    """Rental Yield & Cash Flow card: median sale price, rent, tax and HOA per
+    bedroom group (and for all homes) in the Time Period. The yields and the
+    cash flow are computed in the browser from these and the user's inputs.
+
+    Rentals carry no property type, so the rent side ignores that filter.
+    """
+    key = _cache_key("inv-yield", filters, period, boundary, selected_ids)
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
+    rent_filters = dict(filters or {}, propertyTypes=[])
+    sale_rows = fd.sql_rows(" ".join(f"""
+        SELECT GROUPING({_BED_SQL}) AS tot, {_BED_SQL} AS g, count(*)::int AS n,
+          median("Close Price") AS price, median("SF") AS sf,
+          median("Tax Amount") FILTER (WHERE "Tax Amount" > 0) AS tax,
+          count(*) FILTER (WHERE "Tax Amount" > 0)::int AS tax_n,
+          median("Tax Rate") FILTER (WHERE "Tax Rate" > 0 AND "Tax Rate" < 15) AS tax_rate,
+          median({_HOA_YEAR_SQL}) AS hoa_year
+        FROM sales WHERE {area} AND {dates} AND "Close Price" > 0 AND ({_rs_prop_sql(filters, False)})
+        GROUP BY GROUPING SETS (({_BED_SQL}), ())""".split()))
+    rent_rows = fd.sql_rows(" ".join(f"""
+        SELECT GROUPING({_BED_SQL}) AS tot, {_BED_SQL} AS g, count(*)::int AS n,
+          median("Close Price") AS rent, median("SF") AS sf
+        FROM rentals WHERE {area} AND {dates} AND "Close Price" > 0 AND ({_rs_prop_sql(rent_filters, True)})
+        GROUP BY GROUPING SETS (({_BED_SQL}), ())""".split()))
+
+    def _pick(rows, k):
+        for r in rows:
+            if (k == "all" and int(r.get("tot") or 0) == 1) or (k != "all" and int(r.get("tot") or 0) == 0 and r.get("g") == k):
+                return r
+        return {}
+
+    groups = []
+    for k, label in [("all", "All homes")] + BED_GROUPS:
+        a, b = _pick(sale_rows, k), _pick(rent_rows, k)
+        groups.append({
+            "key": k, "label": label,
+            "salesN": int(a.get("n") or 0), "rentN": int(b.get("n") or 0),
+            "price": _num(a.get("price")), "rent": _num(b.get("rent")),
+            "saleSqft": _num(a.get("sf")), "rentSqft": _num(b.get("sf")),
+            "taxYear": _num(a.get("tax")), "taxN": int(a.get("tax_n") or 0),
+            "taxRate": _num(a.get("tax_rate")),
+            "hoaMonth": (_num(a.get("hoa_year")) or 0.0) / 12.0,
+        })
+    result = {"status": "ok" if groups[0]["salesN"] and groups[0]["rentN"] else "nodata",
+              "groups": groups, "typeFilterIgnored": bool((filters or {}).get("propertyTypes"))}
+    _cache_put(key, result)
+    return result
+
+
+def deal_finder(filters: dict, period: str, boundary: str,
+                selected_ids: list[int] | None = None, limit: int = 10) -> dict:
+    """Deal Finder card: listings for sale now whose asking $/sqft is furthest
+    below the median sold $/sqft of their own area (same boundary, same
+    filters, sold in the Time Period)."""
+    key = _cache_key("deals", filters, period, boundary, selected_ids, limit)
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    col = _group_col(boundary)
+    if not col:
+        return {"status": "nodata", "message": "Deal Finder is not available for this boundary."}
+    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
+    lp = '"Original List Price"'
+    bench = (f'SELECT {col} AS pid, median("Close Price" / "SF") AS psf, count(*)::int AS bn FROM sales '
+             f'WHERE {col} IS NOT NULL AND {area} AND {dates} AND "Close Price" > 0 AND "SF" >= 400 '
+             f'AND ({_rs_prop_sql(filters, False)}) GROUP BY 1 HAVING count(*) >= {DEAL_MIN_BENCH}')
+    base = (f'FROM current_sales l JOIN ({bench}) b ON l.{col} = b.pid '
+            f'WHERE {area.replace(col, "l." + col)} AND l.{lp} > 0 AND l."SF" >= 400 '
+            f'AND ({_rs_prop_sql(filters, False, lp)})')
+    disc = f'(1 - (l.{lp} / l."SF") / b.psf)'
+    summary = fd.sql_rows(" ".join(
+        f"SELECT count(*)::int AS n, count(*) FILTER (WHERE {disc} > 0)::int AS below, "
+        f"(SELECT count(*)::int FROM current_sales l WHERE {area.replace(col, 'l.' + col)} "
+        f"AND ({_rs_prop_sql(filters, False, lp)})) AS listed {base}".split()))
+    rows = fd.sql_rows(" ".join(
+        f'SELECT l."Address" AS address, l."City/Location" AS city, l."Zip" AS zip, l.{lp} AS price, '
+        f'l."SF" AS sf, l."BR" AS br, l."FB" AS fb, l."HB" AS hb, l."YB" AS yb, l."CDOM" AS dom, '
+        f'l."Latitude" AS lat, l."Longitude" AS lng, l."MLS Number" AS mls, b.pid AS pid, '
+        f'b.psf AS bench, b.bn AS bn, {disc} AS disc '
+        f'{base} AND {disc} > 0 AND {disc} <= {DEAL_MAX_DISCOUNT} ORDER BY disc DESC LIMIT {int(limit)}'.split()))
+    labels = poly_index(boundary)["labels"]
+    sm = summary[0] if summary else {}
+    deals = []
+    for r in rows:
+        pid = int(r["pid"])
+        deals.append({
+            "address": r.get("address") or "", "city": r.get("city") or "", "zip": r.get("zip"),
+            "price": _num(r.get("price")), "sqft": _num(r.get("sf")), "beds": _num(r.get("br")),
+            "baths": (_num(r.get("fb")) or 0) + 0.5 * (_num(r.get("hb")) or 0),
+            "yearBuilt": _num(r.get("yb")), "dom": _num(r.get("dom")),
+            "lat": _num(r.get("lat")), "lng": _num(r.get("lng")), "mls": r.get("mls") or "",
+            "area": labels[pid] if 0 <= pid < len(labels) else str(pid),
+            "psf": (_num(r.get("price")) or 0) / (_num(r.get("sf")) or 1),
+            "benchPsf": _num(r.get("bench")), "benchN": int(r.get("bn") or 0),
+            "discount": _num(r.get("disc")),
+        })
+    result = {"status": "ok" if deals else "nodata",
+              "message": "" if deals else "No listings below their area's median sold $/sqft in this selection.",
+              "listed": int(sm.get("listed") or 0), "checked": int(sm.get("n") or 0),
+              "below": int(sm.get("below") or 0), "deals": deals,
+              "minBench": DEAL_MIN_BENCH, "maxDiscount": DEAL_MAX_DISCOUNT}
+    _cache_put(key, result)
+    return result
+
+
 # ── Market Health (identical to Real_Stat.py get_market_health) ─────────────
 # Real_Stat scores four inputs 0–100 and takes a weighted average:
 #   Months of Inventory 30% · Days on Market 40% · List-to-Sale 20% · Volume 10%

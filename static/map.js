@@ -612,6 +612,8 @@
     const data = await api('/api/report', params);
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats, data.current);
+    state.lastYield = data.rentalYield; renderRentalYield();
+    state.lastDeals = data.deals; renderDeals();
     loadTimeSeries();
     loadForecastComparison();
     renderYearBuilt(data.yearBuilt);
@@ -1074,6 +1076,185 @@
     hit.addEventListener('mouseleave', hide);
     hit.addEventListener('touchstart', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
     hit.addEventListener('touchmove', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
+  }
+
+  // ── Rental Yield & Cash Flow: what a typical home here costs and rents for,
+  // and what it would earn with the user's financing assumptions. ──────────
+  const INV_KEY = 'resdogs.investor.v1';
+  const INV_DEFAULTS = { rate: 6.75, down: 20, exp: 15, ins: 0.6, closing: 3 };
+  const INV_INPUTS = [
+    ['rate', 'Mortgage rate', '%', 0.125],
+    ['down', 'Down payment', '%', 5],
+    ['exp', 'Vacancy & upkeep', '% of rent', 1],
+    ['ins', 'Insurance', '% of price/yr', 0.1],
+  ];
+  function invInputs() {
+    if (!state.inv) {
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem(INV_KEY) || '{}') || {}; } catch (err) { saved = {}; }
+      state.inv = { ...INV_DEFAULTS, ...saved };
+    }
+    return state.inv;
+  }
+  function invSave() {
+    try { localStorage.setItem(INV_KEY, JSON.stringify(state.inv)); } catch (err) { /* private mode */ }
+  }
+
+  /** The numbers for one bedroom group under the current assumptions. */
+  function invCalc(g) {
+    const a = invInputs();
+    const price = g.price, rent = g.rent;
+    if (!(price > 0) || !(rent > 0)) return null;
+    const taxYear = g.taxYear != null ? g.taxYear : (g.taxRate ? price * g.taxRate / 100 : 0);
+    const tax = taxYear / 12, hoa = g.hoaMonth || 0, ins = price * a.ins / 100 / 12;
+    const upkeep = rent * a.exp / 100;
+    const loan = price * (1 - a.down / 100), r = a.rate / 1200, n = 360;
+    const pi = loan <= 0 ? 0 : r > 0 ? loan * r / (1 - Math.pow(1 + r, -n)) : loan / n;
+    const noi = (rent - upkeep - hoa - ins) * 12 - taxYear;      // before the mortgage
+    const cf = rent - upkeep - hoa - ins - tax - pi;
+    const cash = price * (a.down + a.closing) / 100;
+    return {
+      price, rent, tax, hoa, ins, upkeep, pi, cf, cash, taxEstimated: g.taxYear == null,
+      gross: (12 * rent / price) * 100, net: (noi / price) * 100,
+      ptr: price / (12 * rent), coc: cash > 0 ? (12 * cf / cash) * 100 : null,
+    };
+  }
+
+  function renderRentalYield() {
+    const host = $('#rental-yield');
+    if (!host) return;
+    const d = state.lastYield;
+    if (!d || d.status !== 'ok') {
+      host.innerHTML = '<div class="empty-state">Not enough sales and rentals in this selection to estimate a yield.</div>';
+      return;
+    }
+    const groups = d.groups;
+    const g = groups.find((x) => x.key === state.invGroup) || groups[0];
+    const c = invCalc(g);
+    const a = invInputs();
+    const m = (v) => money(v);
+    const pct = (v) => (v == null || !isFinite(v) ? '—' : `${v.toFixed(1)}%`);
+    const tone = (v) => (v == null ? '' : v >= 0 ? 'color:#34d399' : 'color:#fb7185');
+    const thin = (x) => x.salesN < 5 || x.rentN < 5;
+    const seg = `<div class="ts-toolbar inv-seg"><span>Home type</span><div class="ts-grain">${groups.map((x) =>
+      `<button type="button" class="seg-btn${x.key === g.key ? ' active' : ''}" data-inv-group="${x.key}">${x.key === 'all' ? 'All' : x.label.replace(' beds', '')}</button>`).join('')}</div></div>`;
+    const inputs = `<div class="inv-inputs">${INV_INPUTS.map(([k, label, unit, step]) =>
+      `<label><span>${label}</span><span class="inv-in"><input type="number" min="0" step="${step}" value="${a[k]}" data-inv="${k}"><em>${unit}</em></span></label>`).join('')}</div>`;
+    let body;
+    if (!c) {
+      body = `<div class="empty-state">No ${g.price ? 'rentals' : 'sales'} for ${g.label.toLowerCase()} in this selection.</div>`;
+    } else {
+      const line = (k, v, sign) => `<div class="subrow"><span class="k">${k}</span><span class="v">${sign || ''}${m(v)}</span></div>`;
+      body = `
+        <div class="stat-grid inv-tiles">
+          <div class="stat-tile"><div class="k">Gross yield</div><div class="v">${pct(c.gross)}</div><div class="sc">rent ÷ price</div></div>
+          <div class="stat-tile"><div class="k">Net yield</div><div class="v">${pct(c.net)}</div><div class="sc">after costs, no loan</div></div>
+          <div class="stat-tile"><div class="k">Price-to-rent</div><div class="v">${c.ptr.toFixed(1)}</div><div class="sc">years of rent</div></div>
+          <div class="stat-tile"><div class="k">Cash flow</div><div class="v" style="${tone(c.cf)}">${c.cf < 0 ? '−' : ''}${m(Math.abs(c.cf))}/mo</div><div class="sc">cash-on-cash ${pct(c.coc)}</div></div>
+        </div>
+        <div class="inv-wrap">
+          <div class="subpanel inv-break">
+            <div class="h" style="color:#34d399">Monthly, ${escapeHtml(g.label.toLowerCase())}</div>
+            <div class="stp-rows">
+              ${line('Median rent', c.rent, '+')}
+              ${line('Mortgage (P&amp;I)', c.pi, '−')}
+              ${line(c.taxEstimated ? 'Property tax (from rate)' : 'Property tax', c.tax, '−')}
+              ${line('HOA', c.hoa, '−')}
+              ${line('Insurance', c.ins, '−')}
+              ${line('Vacancy &amp; upkeep', c.upkeep, '−')}
+              <div class="subrow inv-total"><span class="k">Cash flow</span><span class="v" style="${tone(c.cf)}">${c.cf < 0 ? '−' : '+'}${m(Math.abs(c.cf))}</span></div>
+            </div>
+          </div>
+          <div class="subpanel inv-break">
+            <div class="h" style="color:#34d399">Purchase</div>
+            <div class="stp-rows">
+              ${line('Median price', c.price)}
+              ${line('Cash needed', c.cash)}
+              <div class="subrow"><span class="k">Sales · rentals</span><span class="v">${compact(g.salesN)} · ${compact(g.rentN)}</span></div>
+            </div>
+            ${inputs}
+          </div>
+        </div>`;
+    }
+    const table = `<table class="inv-table">
+      <thead><tr><th>Home type</th><th>Price</th><th>Rent</th><th>Gross</th><th>Net</th><th>Cash flow</th></tr></thead>
+      <tbody>${groups.map((x) => {
+        const k = invCalc(x);
+        return `<tr data-inv-group="${x.key}" class="${x.key === g.key ? 'active' : ''}${thin(x) ? ' thin' : ''}" title="${thin(x) ? 'Few sales or rentals: treat with care' : ''}">
+          <td>${escapeHtml(x.label)}</td><td>${m(x.price)}</td><td>${x.rent ? m(x.rent) + '/mo' : '—'}</td>
+          <td>${k ? pct(k.gross) : '—'}</td><td>${k ? pct(k.net) : '—'}</td>
+          <td style="${k ? tone(k.cf) : ''}">${k ? `${k.cf < 0 ? '−' : '+'}${m(Math.abs(k.cf))}` : '—'}</td></tr>`;
+      }).join('')}</tbody></table>`;
+    host.innerHTML = `${seg}${body}${table}
+      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters${d.typeFilterIgnored ? ' (rentals have no property type, so the rent side ignores that filter)' : ''}. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
+    wireRentalYield(host);
+  }
+
+  function wireRentalYield(root) {
+    root.querySelectorAll('[data-inv-group]').forEach((el) => el.addEventListener('click', () => {
+      state.invGroup = el.dataset.invGroup;
+      renderRentalYield();
+      refreshMapWindows();
+    }));
+    root.querySelectorAll('input[data-inv]').forEach((el) => el.addEventListener('change', () => {
+      const v = parseFloat(el.value);
+      if (!isFinite(v) || v < 0) { el.value = invInputs()[el.dataset.inv]; return; }
+      invInputs()[el.dataset.inv] = Math.min(el.dataset.inv === 'down' ? 100 : 1000, v);
+      invSave();
+      renderRentalYield();
+      refreshMapWindows();
+    }));
+  }
+
+  // ── Deal Finder: listings priced furthest below their area's sold $/sqft ──
+  function renderDeals() {
+    const host = $('#deal-finder');
+    if (!host) return;
+    const d = state.lastDeals;
+    if (!d || d.status !== 'ok') {
+      host.innerHTML = `<div class="empty-state">${escapeHtml((d && d.message) || 'No deals found.')}</div>`;
+      return;
+    }
+    const noBench = d.listed - d.checked;
+    const rows = d.deals.map((x, i) => `
+      <tr data-deal="${i}" title="Show on the map">
+        <td class="deal-n">${i + 1}</td>
+        <td><div class="deal-addr">${escapeHtml(x.address)}</div><div class="deal-sub">${escapeHtml([x.city, x.zip].filter(Boolean).join(' '))}${String(x.area) !== String(x.zip) ? ` · ${escapeHtml(x.area)}` : ''}</div></td>
+        <td class="num">${money(x.price)}<div class="deal-sub">${[x.beds != null ? `${x.beds} bd` : '', x.baths ? `${x.baths} ba` : '', x.sqft ? `${Math.round(x.sqft).toLocaleString()} sqft` : ''].filter(Boolean).join(' · ')}</div></td>
+        <td class="num">${money(x.psf)}<div class="deal-sub">area ${money(x.benchPsf)}</div></td>
+        <td class="num"><span class="deal-badge">−${(x.discount * 100).toFixed(0)}%</span></td>
+        <td class="num">${x.dom != null ? `${Math.round(x.dom)}d` : '—'}${x.yearBuilt ? `<div class="deal-sub">built ${Math.round(x.yearBuilt)}</div>` : ''}</td>
+      </tr>`).join('');
+    host.innerHTML = `
+      <div class="deal-sum"><b>${d.below.toLocaleString()}</b> of <b>${d.checked.toLocaleString()}</b> homes for sale are priced below their area's median sold $/sqft. The ${d.deals.length} furthest below:</div>
+      <table class="deal-table">
+        <thead><tr><th></th><th>Listing</th><th class="num">Asking</th><th class="num">$/sqft</th><th class="num">Below</th><th class="num">Listed</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div class="footnote">Asking price per sqft vs the median sold price per sqft in the same area (current boundary, same filters, sold in the selected Time Period, at least ${d.minBench} sales). Listings more than ${Math.round(d.maxDiscount * 100)}% below are left out as likely data errors${noBench > 0 ? `; ${noBench.toLocaleString()} listings are in areas with too few sales to compare` : ''}. A low price per sqft can also mean needed repairs, a small lot or a manufactured home — check before acting. Click a listing to see it on the map.</div>`;
+    wireDeals(host);
+  }
+
+  function wireDeals(root) {
+    root.querySelectorAll('[data-deal]').forEach((el) => el.addEventListener('click', () => {
+      const x = (state.lastDeals && state.lastDeals.deals || [])[Number(el.dataset.deal)];
+      if (x) showDeal(x);
+    }));
+  }
+
+  function showDeal(x) {
+    if (x.lat == null || x.lng == null) { toast('This listing has no map location.'); return; }
+    const host = $('.map-host');
+    if (host) host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const map = state.map;
+    map.flyTo({ center: [x.lng, x.lat], zoom: Math.max(map.getZoom(), 15.5), speed: 1.4 });
+    if (!state.dealPopup) state.dealPopup = new maplibregl.Popup({ closeButton: true, closeOnClick: false, offset: 10, maxWidth: '280px' });
+    state.dealPopup.setLngLat([x.lng, x.lat]).setHTML(`
+      <div style="font-weight:700">${escapeHtml(x.address)}</div>
+      <div>${escapeHtml([x.city, x.zip].filter(Boolean).join(' '))}</div>
+      <div style="margin-top:.25rem">Asking <b>${money(x.price)}</b> · ${money(x.psf)}/sqft</div>
+      <div>Area median sold ${money(x.benchPsf)}/sqft · <b style="color:#fbbf24">−${(x.discount * 100).toFixed(0)}%</b></div>
+      <div style="color:#9ca3af">${x.dom != null ? `Listed ${Math.round(x.dom)} days` : ''}${x.mls ? ` · MLS ${escapeHtml(x.mls)}` : ''}</div>`).addTo(map);
   }
 
   // ── Top Areas — Forecast Comparison (Real_Stat's "Forecast Comparison —
@@ -2411,6 +2592,8 @@
     // The copied charts have no listeners: wire their hover again.
     if (body.querySelector('.pf-chart') && state.lastForecast) wireForecastHover(body, state.lastForecast);
     if (body.querySelector('.yb-wrap')) wireYearBuilt(body);
+    if (body.querySelector('.inv-wrap')) wireRentalYield(body);
+    if (body.querySelector('.deal-table')) wireDeals(body);
     if (body.querySelector('.ts-chart') && state.lastTimeSeries) wireTimeSeries(body, state.lastTimeSeries);
   }
 
@@ -2656,10 +2839,12 @@
     if (!grid) return;
     const saved = readLayout();
     if (Array.isArray(saved.order)) {
+      const fresh = reportCards().filter((c) => !saved.order.includes(c.dataset.card));
       saved.order.forEach((k) => {
         const c = grid.querySelector(`:scope > .card[data-card="${k}"]`);
         if (c) grid.appendChild(c);
       });
+      fresh.forEach((c) => grid.appendChild(c));   // cards added since the layout was saved
     }
     const exp = new Set(saved.expanded || []);
     reportCards().forEach((c) => setExpanded(c, exp.has(c.dataset.card)));

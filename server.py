@@ -436,10 +436,12 @@ def api_report(
     # card set arrives in ~one query's time, not four.
     from concurrent.futures import ThreadPoolExecutor
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
         # Listings on the market now (no period: they are today's listings).
         f_current = pool.submit(engine.current_stats, filters, boundary, selection)
+        f_yield = pool.submit(engine.investor_yield, filters, period, boundary, selection)
+        f_deals = pool.submit(engine.deal_finder, filters, period, boundary, selection)
         f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
         # Market Health has its own window (last N days, as in Real_Stat),
         # independent of the report's period.
@@ -452,6 +454,8 @@ def api_report(
         f_monthly = pool.submit(engine.monthly_by_year, metric, filters, boundary, selection)
         stats = f_stats.result()
         current = f_current.result()
+        rental_yield = f_yield.result()
+        deals = f_deals.result()
         years = f_years.result()
         health = f_health.result()
         series_all = f_series_all.result()
@@ -470,6 +474,8 @@ def api_report(
     return JSONResponse({
         "stats": stats,
         "current": current,
+        "rentalYield": rental_yield,
+        "deals": deals,
         "marketHealth": health,
         "forecast": engine.build_forecast(series_all),
         "monthly": monthly,

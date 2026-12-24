@@ -929,3 +929,32 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .stp-grid .subpanel.focused .subrow .k { font-size: 13px; color: #9ca3af; }
 .stp-grid .subpanel.focused .subrow .v { font-size: 1.15rem; }
 .stp-grid .subpanel.focused .empty { font-size: 13px; }
+
+/* Rental Yield & Cash Flow */
+.inv-seg { justify-content: flex-start; flex-wrap: wrap; }
+.inv-tiles { margin-top: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; }
+.inv-wrap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin-top: .6rem; }
+.inv-total { border-top: 1px solid rgba(255,255,255,.1); padding-top: .35rem; }
+.inv-total .k { color: #e5e7eb; font-weight: 700; }
+.inv-inputs { display: grid; grid-template-columns: 1fr; gap: .3rem; margin-top: .6rem; padding-top: .5rem; border-top: 1px solid rgba(255,255,255,.08); }
+.inv-inputs label { display: flex; align-items: center; justify-content: space-between; gap: .4rem; font-size: 10px; color: #9ca3af; }
+.inv-in { display: inline-flex; align-items: center; gap: .3rem; }
+.inv-in input { width: 4.6rem; background: #0b1220; color: #fff; border: 1px solid rgba(255,255,255,.15); border-radius: .35rem; padding: .15rem .35rem; font-size: 11px; text-align: right; }
+.inv-in em { font-style: normal; color: #6b7280; font-size: 9.5px; min-width: 4.8em; }
+.inv-table, .deal-table { width: 100%; border-collapse: collapse; margin-top: .7rem; font-size: 11px; }
+.inv-table th, .deal-table th { text-align: left; color: #6b7280; font-size: 10px; text-transform: uppercase; font-weight: 700; padding: .25rem .35rem; border-bottom: 1px solid rgba(255,255,255,.08); }
+.inv-table td, .deal-table td { padding: .3rem .35rem; border-bottom: 1px solid rgba(255,255,255,.05); color: #d1d5db; vertical-align: top; }
+.inv-table tbody tr, .deal-table tbody tr { cursor: pointer; transition: background .15s; }
+.inv-table tbody tr:hover, .deal-table tbody tr:hover { background: rgba(255,255,255,.06); }
+.inv-table tr.active td { background: rgba(52,211,153,.1); color: #fff; font-weight: 600; }
+.inv-table tr.thin td { opacity: .6; }
+/* Deal Finder */
+.deal-sum { font-size: 12px; color: #d1d5db; line-height: 1.5; }
+.deal-sum b { color: #fff; }
+.deal-table { margin-top: .5rem; }
+.deal-table .num, .deal-table th.num { text-align: right; white-space: nowrap; }
+.deal-n { color: #6b7280; width: 1.2rem; }
+.deal-addr { color: #fff; font-weight: 600; }
+.deal-sub { color: #6b7280; font-size: 10px; margin-top: .1rem; }
+.deal-badge { display: inline-block; padding: .05rem .4rem; border-radius: 9999px; background: rgba(251,191,36,.15); color: #fbbf24; font-weight: 700; }
+@media (max-width: 640px) { .inv-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .inv-wrap { grid-template-columns: 1fr; } }
