@@ -11,10 +11,13 @@
 <meta property="og:image" content="/static/home/map.jpg"/>
 <link rel="icon" href="/static/red-dogs-logo.png"/>
 <link rel="stylesheet" href="/static/home.css?v={{ v }}"/>
+<link rel="preload" as="image" href="/static/home/logo.webp" type="image/webp"/>
+<script>if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('anim');</script>
 </head>
 <body>
 {% if read_only %}<div class="sandbox-badge">READ-ONLY SANDBOX</div>{% endif %}
 
+<div class="progress" aria-hidden="true"></div>
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="/"><img src="/static/red-dogs-logo.png" alt="" width="32" height="32"/><span>ResDogs</span></a>
@@ -36,7 +39,7 @@
   <!-- ── hero ─────────────────────────────────────────────────────────────── -->
   <section class="hero">
     <div class="wrap hero-grid">
-      <div class="hero-copy">
+      <div class="hero-copy" data-reveal>
         <span class="eyebrow">Houston metro · MLS sales &amp; leases<span data-stat="since"></span></span>
         <h1>Know what Houston homes <em>sell</em> and <em>rent</em> for, area by area.</h1>
         <p class="lead">ResDogs maps sold prices, rents and listings across every ZIP code, neighborhood, subdivision and school zone in the Houston metro. Select any area for a full market report, a 5-year forecast and investor numbers.</p>
@@ -52,12 +55,34 @@
         </dl>
         <p class="stats-note" data-stat="asof"></p>
       </div>
-      <div class="hero-visual">
+      <div class="hero-visual" data-reveal="right">
         <figure class="frame">
           <div class="frame-bar"><i></i><i></i><i></i><span>resdogs.app/map</span></div>
           <img src="/static/home/map.jpg" width="2028" height="1348" alt="The ResDogs map: Houston ZIP codes coloured by median sale price"/>
         </figure>
-        <img class="float-card" src="/static/home/health.jpg" width="992" height="942" alt="Market Health card: a gauge from buyer's to seller's market"/>
+        <img class="float-card" data-parallax="-0.12" src="/static/home/health.jpg" width="992" height="942" alt="Market Health card: a gauge from buyer's to seller's market"/>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── the pack (logo) ──────────────────────────────────────────────────── -->
+  <section class="section brand-band" id="pack">
+    <div class="wrap brand-grid">
+      <div class="logo-wrap" data-reveal="zoom">
+        <div class="logo-glow" aria-hidden="true"></div>
+        <img class="logo-big" src="/static/home/logo.webp" width="760" height="756" alt="RESDOGS logo: five dogs in black suits and sunglasses in front of the Houston skyline and market charts"/>
+      </div>
+      <div class="brand-copy">
+        <span class="eyebrow" data-reveal>Meet the pack</span>
+        <h2 data-reveal>Seven letters. One job: <em>reading the Houston market</em> for you.</h2>
+        <ol class="acro" data-stagger>
+          <li><b>R<i>E</i></b><span><strong>Real Estate</strong>Houston homes, sold and leased, block by block.</span></li>
+          <li><b>S</b><span><strong>Statistical</strong>Medians, ranges and trends from real closed deals.</span></li>
+          <li><b>D</b><span><strong>Dynamical</strong>Forecasts that follow each area's own history.</span></li>
+          <li><b>O</b><span><strong>Operational</strong>Tools you act on: yield, cash flow, deals.</span></li>
+          <li><b>G</b><span><strong>Graphical</strong>Maps and charts instead of spreadsheets.</span></li>
+          <li><b>S</b><span><strong>Solution</strong>The whole market in one place.</span></li>
+        </ol>
       </div>
     </div>
   </section>
@@ -65,12 +90,12 @@
   <!-- ── capability overview ───────────────────────────────────────────────── -->
   <section class="section" id="features">
     <div class="wrap">
-      <div class="section-head">
+      <div class="section-head" data-reveal>
         <span class="eyebrow">What you can do</span>
         <h2>One map. Every number that matters.</h2>
         <p>From a single street to the whole metro: pick the area, set your filters, and read the market.</p>
       </div>
-      <div class="tiles">
+      <div class="tiles" data-stagger>
         <a class="tile" href="#map"><span class="ico">◈</span><h3>Interactive map</h3><p>16 metrics across 6 kinds of boundaries, with click, box and lasso selection.</p></a>
         <a class="tile" href="#reports"><span class="ico">▤</span><h3>Area reports</h3><p>Market health, sold vs. listed, rents and price history for any selection.</p></a>
         <a class="tile" href="#forecast"><span class="ico">↗</span><h3>Forecasts</h3><p>5-year projections with a trend line, and a side-by-side comparison of areas.</p></a>
@@ -84,7 +109,7 @@
   <!-- ── map ───────────────────────────────────────────────────────────────── -->
   <section class="section feature" id="map">
     <div class="wrap split">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <span class="eyebrow">Interactive map</span>
         <h2>See the whole market at a glance.</h2>
         <p>Color the metro by the number you care about and the patterns jump out — where prices are highest, where homes sit longest, where rents pay best.</p>
@@ -96,19 +121,19 @@
           <li><b>Map layers</b> — flood zones, homes for sale now and homes for rent now</li>
         </ul>
       </div>
-      <figure class="shot wide"><img src="/static/home/map.jpg" width="2028" height="1348" loading="lazy" alt="Houston ZIP codes coloured by median sale price, with the selection tools"/></figure>
+      <figure class="shot wide" data-reveal="right"><img src="/static/home/map.jpg" width="2028" height="1348" loading="lazy" alt="Houston ZIP codes coloured by median sale price, with the selection tools"/></figure>
     </div>
   </section>
 
   <!-- ── reports ───────────────────────────────────────────────────────────── -->
   <section class="section" id="reports">
     <div class="wrap">
-      <div class="section-head">
+      <div class="section-head" data-reveal>
         <span class="eyebrow">Area reports</span>
         <h2>A full market report for any selection.</h2>
         <p>Select one area or fifty. The report updates with your filters and time period, and every card can be expanded, rearranged or pinned onto the map.</p>
       </div>
-      <div class="gallery">
+      <div class="gallery" data-stagger>
         <figure><img src="/static/home/health.jpg" width="992" height="942" loading="lazy" alt="Market Health card"/><figcaption><b>Market Health</b> Buyer's or seller's market, scored from inventory, days on market, sale-to-list price and sales volume.</figcaption></figure>
         <figure><img src="/static/home/salestaxrent.jpg" width="992" height="942" loading="lazy" alt="Sold, For Sale, Rented, For Rent and Tax panels"/><figcaption><b>Sold · For Sale · Rented · For Rent</b> What homes sold and leased for, next to what is on the market today, plus property taxes.</figcaption></figure>
         <figure><img src="/static/home/timeseries.jpg" width="992" height="942" loading="lazy" alt="Time Series card comparing an area with all of Houston"/><figcaption><b>Time Series</b> Monthly prices and sales volume, compared with all of Houston.</figcaption></figure>
@@ -119,7 +144,7 @@
   <!-- ── forecasts ─────────────────────────────────────────────────────────── -->
   <section class="section feature alt" id="forecast">
     <div class="wrap split reverse">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <span class="eyebrow">Forecasts</span>
         <h2>See where prices are heading.</h2>
         <p>A time-series forecasting model is fitted to each area's monthly history and projected five years ahead, with an 80% range and a clear up-or-down trend line.</p>
@@ -129,7 +154,7 @@
           <li><b>Month by month</b> — this year's months side by side with past years</li>
         </ul>
       </div>
-      <div class="stack">
+      <div class="stack" data-reveal="left">
         <figure class="shot"><img src="/static/home/forecast.jpg" width="992" height="942" loading="lazy" alt="5-year forecast chart with trend line"/></figure>
         <figure class="shot offset"><img src="/static/home/compare.jpg" width="992" height="942" loading="lazy" alt="Forecast comparison of selected areas"/></figure>
       </div>
@@ -139,11 +164,11 @@
   <!-- ── investors ─────────────────────────────────────────────────────────── -->
   <section class="section" id="investors">
     <div class="wrap">
-      <div class="section-head">
+      <div class="section-head" data-reveal>
         <span class="eyebrow">Investor tools</span>
         <h2>Does it pay? Find out before you make an offer.</h2>
       </div>
-      <div class="duo">
+      <div class="duo" data-stagger>
         <figure>
           <img src="/static/home/yield.jpg" width="992" height="942" loading="lazy" alt="Rental Yield and Cash Flow calculator"/>
           <figcaption><b>Rental Yield &amp; Cash Flow</b> Gross and net yield, price-to-rent and monthly cash flow for typical homes in the area, by bedroom count. Enter your own rate, down payment and costs.</figcaption>
@@ -159,7 +184,7 @@
   <!-- ── market overview ───────────────────────────────────────────────────── -->
   <section class="section feature alt" id="overview">
     <div class="wrap split">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <span class="eyebrow">Market overview</span>
         <h2>The big picture, always current.</h2>
         <p>The numbers that move every Houston deal, updated automatically from public sources.</p>
@@ -170,19 +195,19 @@
           <li><b>Public sentiment</b> — the monthly consumer sentiment index</li>
         </ul>
       </div>
-      <figure class="shot wide"><img src="/static/home/overview.jpg" width="2016" height="1676" loading="lazy" alt="Houston Market Overview card"/></figure>
+      <figure class="shot wide" data-reveal="right"><img src="/static/home/overview.jpg" width="2016" height="1676" loading="lazy" alt="Houston Market Overview card"/></figure>
     </div>
   </section>
 
   <!-- ── assistant ─────────────────────────────────────────────────────────── -->
   <section class="section" id="assistant">
     <div class="wrap split">
-      <div class="copy">
+      <div class="copy" data-reveal>
         <span class="eyebrow">AI assistant</span>
         <h2>Just ask Hommie.</h2>
         <p>Describe what you're looking for in plain English. Hommie switches the metric, boundary and time period, sets your filters and selects the areas — then you read the report.</p>
       </div>
-      <div class="chat" aria-label="Example questions for Hommie">
+      <div class="chat" data-stagger="chat" aria-label="Example questions for Hommie">
         <div class="msg you">Color the map by rent per square foot</div>
         <div class="msg bot"><span>✦</span>Done — the map now shows median rent per sq.ft. by area.</div>
         <div class="msg you">Only 3+ bedroom homes under $400,000</div>
@@ -196,8 +221,8 @@
   <!-- ── how it works ──────────────────────────────────────────────────────── -->
   <section class="section alt-bg">
     <div class="wrap">
-      <div class="section-head"><span class="eyebrow">How it works</span><h2>From question to answer in three steps.</h2></div>
-      <ol class="steps">
+      <div class="section-head" data-reveal><span class="eyebrow">How it works</span><h2>From question to answer in three steps.</h2></div>
+      <ol class="steps" data-stagger>
         <li><span>1</span><h3>Pick an area</h3><p>Choose a boundary and select areas on the map, or search an address.</p></li>
         <li><span>2</span><h3>Narrow it down</h3><p>Set the time period, the metric and your property filters.</p></li>
         <li><span>3</span><h3>Read the report</h3><p>Expand, rearrange or pin cards to the map, and print what you need.</p></li>
@@ -208,12 +233,12 @@
   <!-- ── data ──────────────────────────────────────────────────────────────── -->
   <section class="section" id="data">
     <div class="wrap data-grid">
-      <div>
+      <div data-reveal>
         <span class="eyebrow">The data</span>
         <h2>Built on real transactions.</h2>
         <p>Every map color and report number comes from actual closed sales and leases, not list-price estimates.</p>
       </div>
-      <ul class="sources">
+      <ul class="sources" data-stagger>
         <li><b>MLS sales and leases</b><span data-stat="coverage">Closed transactions across the Houston metro, updated monthly.</span></li>
         <li><b>Current listings</b><span>Homes for sale and for rent right now, refreshed with each update.</span></li>
         <li><b>Boundaries</b><span>ZIP codes, neighborhoods, subdivisions and school attendance zones.</span></li>
@@ -224,7 +249,8 @@
 
   <!-- ── final call to action ──────────────────────────────────────────────── -->
   <section class="cta">
-    <div class="wrap">
+    <div class="wrap" data-reveal="zoom">
+      <img class="cta-logo" src="/static/home/logo.webp" width="760" height="756" loading="lazy" alt=""/>
       <h2>See your part of Houston.</h2>
       <p>Open the map, select an area, and get the full picture in seconds.</p>
       <a class="btn primary big" href="/map">Open the map →</a>
@@ -242,6 +268,63 @@
 
 <script>
   document.getElementById('year').textContent = new Date().getFullYear();
+  const motion = document.documentElement.classList.contains('anim');
+
+  // Numbers count up to their value (or are set straight away without motion).
+  function countUp(key, value, digits = 0, suffix = '') {
+    const els = document.querySelectorAll(`[data-stat="${key}"]`);
+    if (!value) return;
+    const fmt = (v) => v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) + suffix;
+    if (!motion) { els.forEach((el) => { el.textContent = fmt(value); }); return; }
+    const t0 = performance.now(), dur = 1400;
+    const tick = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      const v = digits ? value * e : Math.round(value * e);
+      els.forEach((el) => { el.textContent = fmt(k < 1 ? v : value); });
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  if (motion) {
+    // Children of [data-stagger] reveal one after another.
+    document.querySelectorAll('[data-stagger]').forEach((box) => {
+      [...box.children].forEach((el, i) => { el.setAttribute('data-reveal', el.getAttribute('data-reveal') || ''); el.style.setProperty('--d', `${i * (box.dataset.stagger === 'chat' ? 260 : 90)}ms`); });
+    });
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
+    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.12 });
+    document.querySelectorAll('[data-reveal]').forEach((el) => io.observe(el));
+
+    // Scroll-linked bits: progress bar, gentle parallax, logo tilt.
+    const bar = document.querySelector('.progress');
+    const par = [...document.querySelectorAll('[data-parallax]')];
+    const logo = document.querySelector('.logo-big');
+    let ticking = false;
+    const onScroll = () => {
+      ticking = false;
+      const y = scrollY, h = document.documentElement.scrollHeight - innerHeight;
+      bar.style.transform = `scaleX(${h > 0 ? y / h : 0})`;
+      par.forEach((el) => { el.style.translate = `0 ${(y * parseFloat(el.dataset.parallax)).toFixed(1)}px`; });
+      if (logo) {
+        const r = logo.getBoundingClientRect(), c = (r.top + r.height / 2 - innerHeight / 2) / innerHeight;
+        logo.style.setProperty('--tilt', `${(c * -6).toFixed(2)}deg`);
+      }
+    };
+    addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });
+    onScroll();
+  }
+
+  // Highlight the nav link of the section on screen.
+  const links = new Map([...document.querySelectorAll('.nav-links a')].map((a) => [a.getAttribute('href').slice(1), a]));
+  const spy = new IntersectionObserver((entries) => {
+    entries.forEach((en) => {
+      if (!en.isIntersecting) return;
+      links.forEach((a) => a.classList.toggle('active', false));
+      const a = links.get(en.target.id); if (a) a.classList.add('active');
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  document.querySelectorAll('main section[id]').forEach((sec) => spy.observe(sec));
   // Live numbers from the same data the map uses; the page reads fine without them.
   (async () => {
     try {
@@ -250,8 +333,8 @@
       const d = await r.json();
       const set = (k, v) => document.querySelectorAll(`[data-stat="${k}"]`).forEach((el) => { el.textContent = v; });
       const n = (v) => (v ? Number(v).toLocaleString('en-US') : '—');
-      set('sold', n(d.sold)); set('leased', n(d.leased)); set('forSale', n(d.forSale));
-      if (d.rate30) set('rate30', `${Number(d.rate30.value).toFixed(2)}%`);
+      countUp('sold', d.sold); countUp('leased', d.leased); countUp('forSale', d.forSale);
+      if (d.rate30) countUp('rate30', Number(d.rate30.value), 2, '%');
       if (d.firstYear) {
         set('since', ` since ${d.firstYear}`);
         set('coverage', `${n(d.sold)} closed sales and ${n(d.leased)} leases across the Houston metro since ${d.firstYear}, updated monthly.`);
