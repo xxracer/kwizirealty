@@ -378,6 +378,22 @@ def api_forecast(
     return JSONResponse(engine.prophet_forecast(metric, filters, period, boundary, selection))
 
 
+@app.get("/api/home-stats")
+def api_home_stats():
+    """Home page numbers: sales, leases and listings in the data, plus the
+    latest 30-year mortgage rate (from the Market Overview's cached feed)."""
+    import macro
+
+    out = dict(engine.home_stats())
+    try:
+        r30 = macro.overview()["series"].get("rate30") or {}
+        if r30.get("status") == "ok":
+            out["rate30"] = {"value": r30["value"], "date": r30["date"]}
+    except Exception as exc:  # noqa: BLE001 - the page shows the other numbers
+        print(f"[home] mortgage rate unavailable: {exc}")
+    return JSONResponse(out)
+
+
 @app.get("/api/market-overview")
 def api_market_overview():
     """Houston Market Overview card: our MLS snapshot for all of Houston plus
