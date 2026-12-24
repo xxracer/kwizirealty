@@ -1596,6 +1596,72 @@ def deal_finder(filters: dict, period: str, boundary: str,
     return result
 
 
+def market_snapshot() -> dict:
+    """Houston Market Overview card: all of Houston from our own MLS tables,
+    no filters and no area selection — what is on the market now, and the
+    last 90 days of closings against the same 90 days a year earlier."""
+    from datetime import timedelta
+
+    key = _cache_key("market-snapshot")
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    e = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
+    s0 = e - timedelta(days=90)
+    sp, ep = s0 - timedelta(days=365), e - timedelta(days=365)
+
+    def win(a, b):
+        return f"\"Close Date\" >= '{a.date()}' AND \"Close Date\" <= '{b.date()}'"
+
+    def one(sql):
+        try:
+            rows = fd.sql_rows(" ".join(sql.split()))
+            return (rows[0] or {}) if rows else {}
+        except Exception as exc:  # noqa: BLE001
+            print(f"[engine] market snapshot query failed: {exc}")
+            return {}
+
+    lp = '"Original List Price"'
+    sale = one(f"""SELECT count(*)::int AS n, median({lp}) AS price,
+        median({lp} / NULLIF("SF", 0)) FILTER (WHERE "SF" >= 400) AS psf, median("CDOM") AS dom,
+        avg(CASE WHEN "CDOM" >= 90 THEN 1.0 ELSE 0.0 END) FILTER (WHERE "CDOM" IS NOT NULL) AS stale,
+        count(*) FILTER (WHERE "CDOM" <= 30)::int AS fresh
+        FROM current_sales WHERE {lp} > 0""")
+    rent = one(f"""SELECT count(*)::int AS n, median({lp}) AS rent,
+        median({lp} / NULLIF("SF", 0)) FILTER (WHERE "SF" >= 300) AS psf, median("CDOM") AS dom
+        FROM current_rentals WHERE {lp} > 0""")
+    sold = one(f"""SELECT count(*) FILTER (WHERE {win(s0, e)})::int AS n,
+        count(*) FILTER (WHERE {win(sp, ep)})::int AS n_prev,
+        median("Close Price") FILTER (WHERE {win(s0, e)}) AS price,
+        median("Close Price") FILTER (WHERE {win(sp, ep)}) AS price_prev,
+        median("Close Price" / NULLIF({lp}, 0) * 100) FILTER (WHERE {win(s0, e)} AND {lp} > 0) AS l2s,
+        median("CDOM") FILTER (WHERE {win(s0, e)}) AS dom
+        FROM sales WHERE "Close Price" > 0 AND ({win(s0, e)} OR {win(sp, ep)})""")
+    leased = one(f"""SELECT count(*) FILTER (WHERE {win(s0, e)})::int AS n,
+        count(*) FILTER (WHERE {win(sp, ep)})::int AS n_prev,
+        median("Close Price") FILTER (WHERE {win(s0, e)}) AS rent,
+        median("Close Price") FILTER (WHERE {win(sp, ep)}) AS rent_prev
+        FROM rentals WHERE "Close Price" > 0 AND ({win(s0, e)} OR {win(sp, ep)})""")
+    n90 = int(sold.get("n") or 0)
+    active = int(sale.get("n") or 0)
+    result = {
+        "asOf": e.date().isoformat(), "windowStart": s0.date().isoformat(),
+        "forSale": {"count": active, "medianPrice": _num(sale.get("price")), "medianPsf": _num(sale.get("psf")),
+                    "medianDom": _num(sale.get("dom")), "staleShare": _num(sale.get("stale")),
+                    "fresh30": int(sale.get("fresh") or 0)},
+        "forRent": {"count": int(rent.get("n") or 0), "medianRent": _num(rent.get("rent")),
+                    "medianPsf": _num(rent.get("psf")), "medianDom": _num(rent.get("dom"))},
+        "sold90": {"count": n90, "countPrev": int(sold.get("n_prev") or 0),
+                   "medianPrice": _num(sold.get("price")), "medianPricePrev": _num(sold.get("price_prev")),
+                   "listToSale": _num(sold.get("l2s")), "medianDom": _num(sold.get("dom")),
+                   "monthsOfInventory": (active / (n90 / 3.0)) if n90 else None},
+        "leased90": {"count": int(leased.get("n") or 0), "countPrev": int(leased.get("n_prev") or 0),
+                     "medianRent": _num(leased.get("rent")), "medianRentPrev": _num(leased.get("rent_prev"))},
+    }
+    _cache_put(key, result)
+    return result
+
+
 # ── Market Health (identical to Real_Stat.py get_market_health) ─────────────
 # Real_Stat scores four inputs 0–100 and takes a weighted average:
 #   Months of Inventory 30% · Days on Market 40% · List-to-Sale 20% · Volume 10%
