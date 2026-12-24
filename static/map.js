@@ -769,9 +769,7 @@
         </div>`);
     const forRent = panel('forrent', '#f472b6', 'For Rent', !cr
       ? '<div class="empty">Current listings could not be loaded.</div>'
-      : !cr.count ? `<div class="empty">${cr.typeFiltered
-        ? 'Rental listings carry no property type, so none match the Property Type filter.'
-        : 'No homes for rent in this selection right now.'}</div>`
+      : !cr.count ? '<div class="empty">No homes for rent in this selection right now.</div>'
       : `<div class="stp-rows">
           ${row('Median Monthly Rent', `${money(cr.medianRent)}/mo`)}
           ${cr.medianRentPsf ? row('Median Rent $/SqFt', `$${cr.medianRentPsf.toFixed(2)}/sqft`) : ''}
@@ -1332,7 +1330,7 @@
           <td style="${k ? tone(k.cf) : ''}">${k ? `${k.cf < 0 ? '−' : '+'}${m(Math.abs(k.cf))}` : '—'}</td></tr>`;
       }).join('')}</tbody></table>`;
     host.innerHTML = `${seg}${body}${table}
-      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters${d.typeFilterIgnored ? ' (rentals have no property type, so the rent side ignores that filter)' : ''}. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
+      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
     wireRentalYield(host);
   }
 
@@ -2234,8 +2232,7 @@
         .join('');
     };
     try {
-      const [types, cities, districts, elem, mid, high] = await Promise.all([
-        api('/api/distinct', new URLSearchParams({ column: 'property_type' })),
+      const [cities, districts, elem, mid, high] = await Promise.all([
         api('/api/distinct', new URLSearchParams({ column: 'city' })),
         api('/api/distinct', new URLSearchParams({ column: 'school_district' })),
         api('/api/distinct', new URLSearchParams({ column: 'elementary' })),
@@ -2243,7 +2240,8 @@
         api('/api/distinct', new URLSearchParams({ column: 'highschools' })),
       ]);
       const pt = $('#sel-property-type');
-      pt.innerHTML = '<option value="any">All Types</option>' + types.values.map((v) => `<option value="${v}">${v}</option>`).join('');
+      // Fixed choices (see the template): sales are typed by Property Type,
+      // rentals by Property Sub Type; the server folds both into these.
       pt.addEventListener('change', () => {
         state.draft.propertyTypes = pt.value === 'any' ? [] : [pt.value];
         markDirty();
@@ -2253,8 +2251,6 @@
       fill($('#sel-elementary'), elem.values, 'count-elementary');
       fill($('#sel-middle'), mid.values, 'count-middle');
       fill($('#sel-high'), high.values, 'count-high');
-      const ptCount = document.getElementById('count-types');
-      if (ptCount) ptCount.textContent = `(${types.values.length})`;
       [['#sel-cities', 'cities'], ['#sel-districts', 'schoolDistricts'], ['#sel-elementary', 'elementary'], ['#sel-middle', 'middle'], ['#sel-high', 'highschools']].forEach(([sel, key]) => {
         $(sel).addEventListener('change', (e) => {
           state.draft[key] = Array.from(e.target.selectedOptions).map((o) => o.value);
