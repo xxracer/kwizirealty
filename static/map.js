@@ -708,7 +708,7 @@
 
   function renderSalesTaxRent(s) {
     const sales = `
-      <div class="subpanel clickable" data-metric="Close Price" title="Click: colour the map by Sales Price">
+      <div class="subpanel clickable" data-stp="sales" title="Click to enlarge">
         <div class="h" style="color:#60a5fa">Sales</div>
         <div style="display:flex;flex-direction:column;gap:.375rem">
           <div class="subrow"><span class="k">Properties</span><span class="v">${compact(s.count)}</span></div>
@@ -719,7 +719,7 @@
         </div>
       </div>`;
     const tax = s.taxCoverage > 0 ? `
-      <div class="subpanel clickable" data-metric="Last Year Tax Rate" title="Click: colour the map by Last Year Tax Rate">
+      <div class="subpanel clickable" data-stp="tax" title="Click to enlarge">
         <div class="h" style="color:#fbbf24">Tax</div>
         <div style="display:flex;flex-direction:column;gap:.375rem">
           <div class="subrow"><span class="k">Avg Annual Tax</span><span class="v">${money(s.avgTaxAmount)}/yr</span></div>
@@ -728,13 +728,13 @@
           <div class="subrow"><span class="k">Properties with Tax</span><span class="v">${compact(Math.round(s.taxCoverage * s.count))}</span></div>
         </div>
       </div>` : `
-      <div class="subpanel clickable" data-metric="Last Year Tax Rate" title="Click: colour the map by Last Year Tax Rate">
+      <div class="subpanel clickable" data-stp="tax" title="Click to enlarge">
         <div class="h" style="color:#fbbf24">Tax</div>
         <div class="empty">No tax records in this selection yet.</div>
       </div>`;
     const rent = (s.rentCount > 0 && (s.medianRent || 0) > 0) ? `
-      <div class="subpanel clickable" data-metric="Est. Rental Price" title="Click: colour the map by Rental Price">
-        <div class="h" style="color:#fb923c">Rent (real)</div>
+      <div class="subpanel clickable" data-stp="rent" title="Click to enlarge">
+        <div class="h" style="color:#fb923c">Rent</div>
         <div style="display:flex;flex-direction:column;gap:.375rem">
           <div class="subrow"><span class="k">Median Monthly Rent</span><span class="v">${money(s.medianRent)}/mo</span></div>
           ${s.medianRentPsf ? `<div class="subrow"><span class="k">Median Rent $/SqFt</span><span class="v">$${s.medianRentPsf.toFixed(2)}/sqft</span></div>` : ''}
@@ -742,16 +742,36 @@
           <div class="subrow"><span class="k">Rental Rows</span><span class="v">${compact(s.rentCount)}</span></div>
         </div>
       </div>` : `
-      <div class="subpanel">
+      <div class="subpanel clickable" data-stp="rent" title="Click to enlarge">
         <div class="h" style="color:#fb923c">Rent</div>
         <div class="empty">No rental records in this selection yet.</div>
       </div>`;
     $('#sales-tax-rent').innerHTML = `
-      <div class="report-grid" style="grid-template-columns:repeat(3,1fr)">
+      <div class="report-grid stp-grid">
         ${sales}${tax}${rent}
       </div>
-      <div class="footnote">Rent values are REAL rental medians — never estimates. Tax figures are merged by MLS number. Click a panel to colour the map by that metric.</div>`;
-    $$('#sales-tax-rent .subpanel[data-metric]').forEach((el) => el.addEventListener('click', () => setMetric(el.dataset.metric)));
+      <div class="footnote">Rent values are REAL rental medians — never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
+    // Clicking a panel only enlarges it, for reading; it changes nothing else
+    // (it used to recolour the map, which re-ran every other card).
+    const host = $('#sales-tax-rent');
+    if (state.stpFocus) {
+      const el = host.querySelector(`[data-stp="${state.stpFocus}"]`);
+      if (el) focusStp(el, true);
+    }
+    host.querySelectorAll('[data-stp]').forEach((el) => el.addEventListener('click', () => {
+      state.stpFocus = focusStp(el) ? el.dataset.stp : '';
+    }));
+  }
+
+  /** Enlarge one Sales / Tax / Rent panel (or shrink it back); returns whether it is enlarged. */
+  function focusStp(panel, on) {
+    const grid = panel.closest('.stp-grid');
+    if (!grid) return false;
+    const want = on === undefined ? !panel.classList.contains('focused') : on;
+    grid.querySelectorAll('[data-stp]').forEach((x) => x.classList.toggle('focused', false));
+    panel.classList.toggle('focused', want);
+    grid.classList.toggle('has-focus', want);
+    return want;
   }
 
   // ── Time Series: the metric per week / month / quarter / year inside the
@@ -2410,6 +2430,8 @@
     // The copied HTML has no listeners: handle the card's clicks here, so a
     // pinned stat still recolours the map and a Top Areas row still selects.
     body.addEventListener('click', (e) => {
+      const stp = e.target.closest('[data-stp]');
+      if (stp) { focusStp(stp); return; }       // enlarge a Sales / Tax / Rent panel in the box
       const metricEl = e.target.closest('[data-metric]');
       if (metricEl) { setMetric(metricEl.dataset.metric); return; }
       const pidEl = e.target.closest('[data-pid]');

@@ -916,3 +916,13 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .ts-hit { cursor: crosshair; }
 #time-series.ts-busy { opacity: .55; transition: opacity .15s; }
 @media (max-width: 640px) { .ts-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Sales · Tax · Rent: click a panel to enlarge it */
+.stp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stp-grid.has-focus { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stp-grid .subpanel.focused { grid-column: 1 / -1; order: -1; padding: 1rem 1.15rem; border-color: rgba(255,255,255,.18); }
+.stp-grid .subpanel.focused .h { font-size: 13px; margin-bottom: .75rem; }
+.stp-grid .subpanel.focused .subrow { padding: .2rem 0; }
+.stp-grid .subpanel.focused .subrow .k { font-size: 13px; color: #9ca3af; }
+.stp-grid .subpanel.focused .subrow .v { font-size: 1.15rem; }
+.stp-grid .subpanel.focused .empty { font-size: 13px; }
