@@ -187,7 +187,8 @@ DEFAULT_FILTERS = {
     "l2sMin": 50, "l2sMax": 150,
     "yearMin": 1920, "yearMax": datetime.now().year,
     "period": "all",
-    "propertyTypes": [], "pool": "any",
+    # Single-family homes by default (nearly all of the data); ["all"] = every type.
+    "propertyTypes": ["single-family"], "pool": "any",
     "schoolDistricts": [], "cities": [],
     "elementary": [], "middle": [], "highschools": [],
     "elementaryRating": [], "middleRating": [], "highRating": [],
@@ -243,7 +244,7 @@ def active_filter_count(f: dict) -> int:
         n += 1
     if f.get("yearMin", 0) > d["yearMin"] or f.get("yearMax", 0) < d["yearMax"]:
         n += 1
-    if f.get("propertyTypes"):
+    if list(f.get("propertyTypes") or []) != list(d["propertyTypes"]):
         n += 1
     if f.get("pool") != d["pool"]:
         n += 1

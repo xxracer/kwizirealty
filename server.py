@@ -378,6 +378,20 @@ def api_forecast(
     return JSONResponse(engine.prophet_forecast(metric, filters, period, boundary, selection))
 
 
+@app.get("/api/market-overview")
+def api_market_overview():
+    """Houston Market Overview card: our MLS snapshot for all of Houston plus
+    public series (mortgage rates, metro listings, prices, jobs, permits,
+    consumer sentiment). Not tied to filters or the selection."""
+    import macro
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_snap = pool.submit(engine.market_snapshot)
+        f_macro = pool.submit(macro.overview)
+        return JSONResponse({"snapshot": f_snap.result(), "macro": f_macro.result()})
+
+
 @app.get("/api/time-series")
 def api_time_series(
     request: Request,

@@ -612,6 +612,7 @@
     const data = await api('/api/report', params);
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats, data.current);
+    loadMarketOverview();
     state.lastYield = data.rentalYield; renderRentalYield();
     state.lastDeals = data.deals; renderDeals();
     loadTimeSeries();
@@ -768,9 +769,7 @@
         </div>`);
     const forRent = panel('forrent', '#f472b6', 'For Rent', !cr
       ? '<div class="empty">Current listings could not be loaded.</div>'
-      : !cr.count ? `<div class="empty">${cr.typeFiltered
-        ? 'Rental listings carry no property type, so none match the Property Type filter.'
-        : 'No homes for rent in this selection right now.'}</div>`
+      : !cr.count ? '<div class="empty">No homes for rent in this selection right now.</div>'
       : `<div class="stp-rows">
           ${row('Median Monthly Rent', `${money(cr.medianRent)}/mo`)}
           ${cr.medianRentPsf ? row('Median Rent $/SqFt', `$${cr.medianRentPsf.toFixed(2)}/sqft`) : ''}
@@ -1078,6 +1077,151 @@
     hit.addEventListener('touchmove', (e) => { if (e.touches[0]) show(e.touches[0]); }, { passive: true });
   }
 
+  // ── Houston Market Overview: mortgage rates, today's market from our MLS
+  // data, Houston metro indicators and consumer sentiment. Not tied to the
+  // filters or the selection; fetched at most once an hour. ──────────────
+  let moLoading = null;
+  async function loadMarketOverview(force) {
+    const host = $('#market-overview');
+    if (!host) return;
+    const fresh = state.lastOverview && Date.now() - state.lastOverviewAt < 3600e3;
+    if (fresh && !force) { if (!host.querySelector('.mo-wrap')) renderMarketOverview(); return; }
+    if (moLoading) return moLoading;
+    if (!host.querySelector('.mo-wrap')) host.innerHTML = '<div class="empty-state">Loading Houston market data…</div>';
+    moLoading = (async () => {
+      try { state.lastOverview = await api('/api/market-overview', new URLSearchParams()); state.lastOverviewAt = Date.now(); }
+      catch (err) { if (!state.lastOverview) { host.innerHTML = '<div class="empty-state">Market data could not be loaded.</div>'; return; } }
+      renderMarketOverview();
+      refreshMapWindows();
+    })();
+    try { await moLoading; } finally { moLoading = null; }
+  }
+
+  /** Small line of the last values, for a series' trend at a glance. */
+  function moSpark(hist, color, w = 120, h = 30) {
+    const v = (hist || []).map((x) => x[1]).filter((x) => x != null);
+    if (v.length < 2) return '';
+    const lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+    const pts = v.map((y, i) => `${((i / (v.length - 1)) * (w - 4) + 2).toFixed(1)},${(h - 3 - ((y - lo) / span) * (h - 6)).toFixed(1)}`);
+    const last = pts[pts.length - 1].split(',');
+    return `<svg class="mo-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="2.4" fill="${color}"/></svg>`;
+  }
+
+  function renderMarketOverview() {
+    const host = $('#market-overview');
+    if (!host || !state.lastOverview) return;
+    const { snapshot: sn, macro } = state.lastOverview;
+    const S = (macro && macro.series) || {};
+    const fmtDate = (d, monthOnly) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-US', monthOnly ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+    const quarter = (d) => { const x = new Date(`${d}T00:00:00`); return `Q${Math.floor(x.getMonth() / 3) + 1} ${x.getFullYear()}`; };
+    const chg = (a, b, opts = {}) => {       // a = now, b = then
+      if (a == null || b == null || (!opts.pts && !b)) return '';
+      const d = opts.pts ? a - b : ((a - b) / Math.abs(b)) * 100;
+      if (Math.abs(d) < 0.05) return `<span class="mo-chg flat">±0${opts.pts ? '' : '%'}</span>`;
+      const good = opts.upGood == null ? null : (d > 0) === opts.upGood;
+      return `<span class="mo-chg ${good == null ? 'flat' : good ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(opts.pts ? 2 : 1)}${opts.pts ? (opts.unit || '') : '%'}</span>`;
+    };
+    const num = (v) => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
+
+    // 1. Mortgage rates
+    const r30 = S.rate30 || {}, r15 = S.rate15 || {};
+    const rates = r30.status === 'ok' ? `
+      <div class="mo-rates">
+        <div class="mo-rate">
+          <div class="mo-k">30-year fixed</div>
+          <div class="mo-big">${r30.value.toFixed(2)}%</div>
+          <div class="mo-sub">${chg(r30.value, r30.prev, { pts: true, unit: ' pts', upGood: false })} vs 4 weeks · ${chg(r30.value, r30.yearAgo, { pts: true, unit: ' pts', upGood: false })} vs a year ago</div>
+          <div class="mo-sub">Freddie Mac, week of ${fmtDate(r30.date)}</div>
+        </div>
+        <div class="mo-spark-box">${moSpark(r30.history, '#60a5fa', 160, 44)}<div class="mo-sub">last 12 months</div></div>
+        <div class="mo-rate">
+          <div class="mo-k">15-year fixed</div>
+          <div class="mo-big sm">${r15.status === 'ok' ? `${r15.value.toFixed(2)}%` : '—'}</div>
+          <div class="mo-sub">${r15.status === 'ok' ? `${chg(r15.value, r15.yearAgo, { pts: true, unit: ' pts', upGood: false })} vs a year ago` : ''}</div>
+          <button type="button" class="mo-use" data-mo-use-rate="${r30.value}">Use ${r30.value.toFixed(2)}% in Cash Flow</button>
+        </div>
+      </div>` : '<div class="empty">Mortgage rates are unavailable right now.</div>';
+
+    // 2. Today's market from our MLS data (all of Houston)
+    const fs = sn.forSale, fr = sn.forRent, s90 = sn.sold90, l90 = sn.leased90;
+    const tile = (k, v, sc) => `<div class="stat-tile"><div class="k">${k}</div><div class="v">${v}</div><div class="sc">${sc || ''}</div></div>`;
+    const moi = s90.monthsOfInventory;
+    const moiWord = moi == null ? '' : moi < 4 ? "seller's market" : moi <= 6 ? 'balanced' : "buyer's market";
+    const mls = `
+      <div class="mo-h">On the market now <span>our MLS data, all of Houston · ${fmtDate(sn.asOf)}</span></div>
+      <div class="stat-grid mo-tiles">
+        ${tile('For sale', num(fs.count), `median ${money(fs.medianPrice)}`)}
+        ${tile('For rent', num(fr.count), `median ${money(fr.medianRent)}/mo`)}
+        ${tile('Months of inventory', moi != null ? moi.toFixed(1) : '—', moiWord)}
+        ${tile('Listed 90+ days', fs.staleShare != null ? `${Math.round(fs.staleShare * 100)}%` : '—', `${num(fs.fresh30)} new in 30 days`)}
+      </div>
+      <div class="mo-h">Last 90 days <span>vs the same 90 days a year earlier</span></div>
+      <div class="stat-grid mo-tiles">
+        ${tile('Homes sold', num(s90.count), chg(s90.count, s90.countPrev, {}))}
+        ${tile('Median sold price', money(s90.medianPrice), chg(s90.medianPrice, s90.medianPricePrev, {}))}
+        ${tile('Sold vs asking', s90.listToSale != null ? `${s90.listToSale.toFixed(1)}%` : '—', `median ${num(s90.medianDom)} days on market`)}
+        ${tile('Median rent leased', `${money(l90.medianRent)}/mo`, `${chg(l90.medianRent, l90.medianRentPrev, {})} · ${num(l90.count)} leases`)}
+      </div>`;
+
+    // 3. Houston metro indicators (public data)
+    const row = (key, fmt, opts, note) => {
+      const x = S[key];
+      if (!x || x.status !== 'ok') return `<tr><td>${escapeHtml((x && x.label) || key)}</td><td colspan="3" class="mo-na">unavailable</td></tr>`;
+      const when = key === 'hpi' ? quarter(x.date) : fmtDate(x.date, true);
+      return `<tr>
+        <td>${escapeHtml(x.label.replace(', Houston metro', ''))}${note ? `<div class="mo-sub">${note(x)}</div>` : ''}</td>
+        <td class="num"><b>${fmt(x.value)}</b><div class="mo-sub">${when}</div></td>
+        <td class="num">${chg(x.value, x.yearAgo, opts)}<div class="mo-sub">vs a year ago</div></td>
+        <td class="num"><a href="${x.url}" target="_blank" rel="noopener" class="mo-src">${escapeHtml(x.source)}</a></td>
+      </tr>`;
+    };
+    const cuts = S.priceCuts, act = S.active;
+    const cutShare = cuts && act && cuts.status === 'ok' && act.status === 'ok' && act.value ? (cuts.value / act.value) * 100 : null;
+    const metro = `
+      <div class="mo-h">Houston metro <span>public data, latest release</span></div>
+      <table class="mo-table"><tbody>
+        ${row('listPrice', (v) => money(v), {})}
+        ${row('active', num, {})}
+        ${row('newListings', num, {})}
+        ${row('priceCuts', num, {}, () => (cutShare != null ? `${cutShare.toFixed(0)}% of active listings` : ''))}
+        ${row('dom', (v) => `${Math.round(v)} days`, { upGood: false })}
+        ${row('hpi', (v) => v.toFixed(1), { upGood: true }, () => 'FHFA all-transactions index')}
+        ${row('unemployment', (v) => `${v.toFixed(1)}%`, { pts: true, unit: ' pts', upGood: false })}
+        ${row('permits', num, { upGood: true }, () => 'new single-family homes authorized')}
+      </tbody></table>`;
+
+    // 4. Consumer sentiment
+    const se = S.sentiment || {};
+    let mood = '';
+    if (se.status === 'ok') {
+      const avg = se.longRunAvg || 85;
+      const word = se.value < avg * 0.8 ? 'Pessimistic' : se.value > avg * 1.05 ? 'Optimistic' : 'Near average';
+      const color = word === 'Pessimistic' ? '#fb7185' : word === 'Optimistic' ? '#34d399' : '#fbbf24';
+      mood = `
+        <div class="mo-h">Public sentiment <span>national consumer mood</span></div>
+        <div class="mo-mood">
+          <div><div class="mo-big sm" style="color:${color}">${se.value.toFixed(1)}</div><div class="mo-sub">${word} · long-run average ${avg.toFixed(0)}</div></div>
+          <div class="mo-spark-box">${moSpark(se.history, color, 160, 40)}<div class="mo-sub">last 2 years</div></div>
+          <div class="mo-sub mo-mood-txt">University of Michigan consumer sentiment, ${fmtDate(se.date, true)} (${chg(se.value, se.prev, { upGood: true })} vs the month before). Low readings usually mean buyers hold back, which tends to lengthen days on market.</div>
+        </div>`;
+    }
+    host.innerHTML = `<div class="mo-wrap">${rates}${mls}${metro}${mood}
+      <div class="footnote">Mortgage rates: Freddie Mac weekly survey. Houston metro: Realtor.com, FHFA, BLS and Census via FRED (Federal Reserve Bank of St. Louis). Our MLS figures cover every area, without the report's filters. This card does not change with the selection.</div></div>`;
+    wireMarketOverview(host);
+  }
+
+  function wireMarketOverview(root) {
+    root.querySelectorAll('[data-mo-use-rate]').forEach((btn) => btn.addEventListener('click', () => {
+      const v = Math.round(parseFloat(btn.dataset.moUseRate) * 1000) / 1000;
+      if (!isFinite(v)) return;
+      invInputs().rate = v;
+      invSave();
+      renderRentalYield();
+      refreshMapWindows();
+      toast(`Cash Flow now uses a ${v.toFixed(2)}% mortgage rate.`);
+    }));
+  }
+
   // ── Rental Yield & Cash Flow: what a typical home here costs and rents for,
   // and what it would earn with the user's financing assumptions. ──────────
   const INV_KEY = 'resdogs.investor.v1';
@@ -1186,7 +1330,7 @@
           <td style="${k ? tone(k.cf) : ''}">${k ? `${k.cf < 0 ? '−' : '+'}${m(Math.abs(k.cf))}` : '—'}</td></tr>`;
       }).join('')}</tbody></table>`;
     host.innerHTML = `${seg}${body}${table}
-      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters${d.typeFilterIgnored ? ' (rentals have no property type, so the rent side ignores that filter)' : ''}. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
+      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
     wireRentalYield(host);
   }
 
@@ -2043,10 +2187,21 @@
     $('#search-go').addEventListener('click', run);
   }
 
+  /** Show the applied Property Type choice (after a reset, a saved session or the assistant). */
+  function syncPropertyTypeSelect() {
+    const pt = $('#sel-property-type');
+    if (!pt) return;
+    const v = (state.applied.propertyTypes || [])[0];
+    const key = !v ? 'single-family' : ['single-family', 'all', 'other'].includes(v) ? v
+      : (/Free Standing|Single Family Detached/.test(v) ? 'single-family' : 'other');
+    pt.value = key;
+  }
+
   function initReset() {
     $('#reset-all').addEventListener('click', () => {
       state.draft = JSON.parse(JSON.stringify(B.defaultFilters));
       state.applied = JSON.parse(JSON.stringify(B.defaultFilters));
+      syncPropertyTypeSelect();
       state.period = B.defaultPeriod;
       state.metric = B.defaultMetric;
       state.boundary = B.defaultBoundary;
@@ -2088,8 +2243,7 @@
         .join('');
     };
     try {
-      const [types, cities, districts, elem, mid, high] = await Promise.all([
-        api('/api/distinct', new URLSearchParams({ column: 'property_type' })),
+      const [cities, districts, elem, mid, high] = await Promise.all([
         api('/api/distinct', new URLSearchParams({ column: 'city' })),
         api('/api/distinct', new URLSearchParams({ column: 'school_district' })),
         api('/api/distinct', new URLSearchParams({ column: 'elementary' })),
@@ -2097,9 +2251,11 @@
         api('/api/distinct', new URLSearchParams({ column: 'highschools' })),
       ]);
       const pt = $('#sel-property-type');
-      pt.innerHTML = '<option value="any">All Types</option>' + types.values.map((v) => `<option value="${v}">${v}</option>`).join('');
+      // Fixed choices (see the template): sales are typed by Property Type,
+      // rentals by Property Sub Type; the server folds both into these.
+      syncPropertyTypeSelect();
       pt.addEventListener('change', () => {
-        state.draft.propertyTypes = pt.value === 'any' ? [] : [pt.value];
+        state.draft.propertyTypes = [pt.value];       // "all" is explicit: the default is single-family
         markDirty();
       });
       fill($('#sel-cities'), cities.values, 'count-cities');
@@ -2107,8 +2263,6 @@
       fill($('#sel-elementary'), elem.values, 'count-elementary');
       fill($('#sel-middle'), mid.values, 'count-middle');
       fill($('#sel-high'), high.values, 'count-high');
-      const ptCount = document.getElementById('count-types');
-      if (ptCount) ptCount.textContent = `(${types.values.length})`;
       [['#sel-cities', 'cities'], ['#sel-districts', 'schoolDistricts'], ['#sel-elementary', 'elementary'], ['#sel-middle', 'middle'], ['#sel-high', 'highschools']].forEach(([sel, key]) => {
         $(sel).addEventListener('change', (e) => {
           state.draft[key] = Array.from(e.target.selectedOptions).map((o) => o.value);
@@ -2455,6 +2609,7 @@
           const sel = document.querySelector(`select[data-filter="${k}"]`);
           if (sel) sel.value = String(v);
         });
+        syncPropertyTypeSelect();
         await refreshAll();
       } else if (a.type === 'select_areas') {
         const idx = (a.poly_ids || []).map(Number).filter((pid) => state.features[pid]);
@@ -2593,6 +2748,7 @@
     if (body.querySelector('.pf-chart') && state.lastForecast) wireForecastHover(body, state.lastForecast);
     if (body.querySelector('.yb-wrap')) wireYearBuilt(body);
     if (body.querySelector('.inv-wrap')) wireRentalYield(body);
+    if (body.querySelector('.mo-wrap')) wireMarketOverview(body);
     if (body.querySelector('.deal-table')) wireDeals(body);
     if (body.querySelector('.ts-chart') && state.lastTimeSeries) wireTimeSeries(body, state.lastTimeSeries);
   }
