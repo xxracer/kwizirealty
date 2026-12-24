@@ -24,7 +24,20 @@ from concurrent.futures import ThreadPoolExecutor
 
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={id}"
 TTL = 6 * 3600.0           # the fastest series is weekly
+THURSDAY_TTL = 3600.0      # Freddie Mac publishes the weekly rates on Thursdays
 RETRY = 300.0              # after a failure, try again in 5 minutes
+
+
+def _ttl(now: float) -> float:
+    """How long a fetch stays fresh: hourly on Thursdays (US Eastern), when
+    the new weekly mortgage rates come out, every 6 hours otherwise."""
+    from datetime import datetime, timedelta, timezone
+    try:
+        from zoneinfo import ZoneInfo
+        eastern = datetime.fromtimestamp(now, ZoneInfo("America/New_York"))
+    except Exception:  # noqa: BLE001 - no tz database: Eastern standard time is close enough
+        eastern = datetime.fromtimestamp(now, timezone(timedelta(hours=-5)))
+    return THURSDAY_TTL if eastern.weekday() == 3 else TTL
 
 SERIES = {
     "rate30": ("MORTGAGE30US", "30-year fixed mortgage rate", "Freddie Mac PMMS"),
@@ -102,7 +115,7 @@ def overview() -> dict:
     """{"series": {key: summary}, "fetchedAt": epoch seconds}."""
     now = time.time()
     with _lock:
-        if _cache["data"] is not None and now - _cache["at"] < TTL:
+        if _cache["data"] is not None and now - _cache["at"] < _ttl(now):
             return _cache["data"]
     results: dict[str, dict] = {}
 
@@ -121,10 +134,10 @@ def overview() -> dict:
     with _lock:
         prev = _cache["data"]
         if ok or prev is None:
-            _cache.update(at=now if ok else now - TTL + RETRY, data=data)
+            _cache.update(at=now if ok else now - _ttl(now) + RETRY, data=data)
         else:
             # Keep the last complete answer; fill in what still came back.
             merged = {k: (v if v["status"] == "ok" else prev["series"].get(k, v)) for k, v in results.items()}
             data = {"series": merged, "fetchedAt": now}
-            _cache.update(at=now - TTL + RETRY, data=data)
+            _cache.update(at=now - _ttl(now) + RETRY, data=data)
     return data
