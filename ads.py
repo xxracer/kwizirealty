@@ -13,6 +13,7 @@ Model:
     mediaUrl, mediaPath, mediaType, imageFit: cover (photo) | contain (logo),
     beneficiaryName (internal: billed to),
     showAlways: also shown above the map when no area is selected,
+    theme: banner background colour (THEMES; "auto" = by category),
     status: active|inactive, endDate: YYYY-MM-DD or "" (last day shown), createdAt }
 A campaign is live while it is active, has a picture and its end date
 (Houston time) has not passed.
@@ -39,6 +40,8 @@ CATEGORIES = {
     "other": "Home services",
 }
 CATEGORY_ORDER = list(CATEGORIES)
+# Banner background colours ("auto" = by category); the palette lives in static/sponsor.css.
+THEMES = ("auto", "blue", "emerald", "amber", "plum", "crimson", "teal", "slate")
 PHONE_RE = re.compile(r"^[+]?[\d\s().-]{7,}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ZIP_RE = re.compile(r"\b\d{5}\b")
@@ -48,7 +51,7 @@ MAX_TITLE, MAX_HEADLINE = 80, 140
 IMAGE_MAX_SIDE = 640
 IMAGE_MAX_PIXELS = 60_000_000          # refuse decompression bombs
 PUBLIC_FIELDS = ("id", "title", "category", "categoryLabel", "headline", "contactName", "phone",
-                 "email", "website", "zips", "mediaUrl", "imageFit")
+                 "email", "website", "zips", "mediaUrl", "imageFit", "theme")
 
 
 def _today() -> str:
@@ -125,6 +128,7 @@ def _shape(doc: dict, today: str) -> dict:
         ad[k] = str(ad.get(k) or "")
     ad["imageFit"] = "contain" if ad.get("imageFit") == "contain" else "cover"
     ad["showAlways"] = bool(ad.get("showAlways"))
+    ad["theme"] = ad.get("theme") if ad.get("theme") in THEMES else "auto"
     ad["zips"] = sorted({str(z) for z in (ad.get("zips") or []) if ZIP_RE.fullmatch(str(z))})
     ad["status"] = ad.get("status") or "active"
     ad["endDate"] = ad.get("endDate") or ""
@@ -168,7 +172,7 @@ def ads_for_zips(zips: list[str], selected: bool = True) -> list[dict]:
         pub["match"] = "area" if ad["zips"] else "houston"
         pub["servesSelected"] = sorted(want & set(ad["zips"]))
         out.append(pub)
-    out.sort(key=lambda a: (CATEGORY_ORDER.index(a["category"]), a["match"] != "area"))
+    out.sort(key=lambda a: (a["match"] != "area", CATEGORY_ORDER.index(a["category"])))   # area sponsors first
     return out
 
 
@@ -315,6 +319,7 @@ def _details(form: dict) -> dict:
         "beneficiaryName": str(form.get("beneficiaryName") or "").strip()[:120],
         "imageFit": "contain" if form.get("imageFit") == "contain" else "cover",
         "showAlways": str(form.get("showAlways") or "").lower() in ("1", "true", "on", "yes"),
+        "theme": str(form.get("theme") or "auto") if str(form.get("theme") or "auto") in THEMES else "auto",
         "endDate": _end_date(str(form.get("endDate") or "")),
     }
 

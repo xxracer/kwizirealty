@@ -1,83 +1,64 @@
-/* Sponsored local professionals (map report strip + CMS preview). Calm by
-   design: no motion beyond a slow cross-fade, muted colors, clear "Sponsored". */
-.pros { margin: 0 0 1rem; padding: .85rem; border-radius: 1rem; background: #0f141d;
-  border: 1px solid rgba(255,255,255,.07); }
-.pros-head { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; margin: 0 .15rem .7rem; }
-.pros-title { font-size: .8rem; font-weight: 700; color: #e5e7eb; letter-spacing: .01em; }
-.pros-sub { font-size: .75rem; color: #8b95a7; }
-.pros-tag { margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-  color: #8b95a7; border: 1px solid rgba(255,255,255,.12); padding: .12rem .45rem; border-radius: 999px; }
-.pros-grid { display: grid; gap: .7rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
-.pro-slot { position: relative; display: flex; flex-direction: column; min-width: 0; }
-.pro-stage { flex: 1; display: flex; transition: opacity .26s ease; }
-.pro-stage.out { opacity: 0; }
-.pro-dots { display: flex; justify-content: center; gap: .35rem; padding-top: .45rem; }
-.pro-dot { width: 6px; height: 6px; padding: 0; border: 0; border-radius: 50%; background: rgba(255,255,255,.2); cursor: pointer; }
-.pro-dot.on { background: rgba(255,255,255,.7); }
-.pro-dot:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
-
-.pro-card { --c: #60a5fa; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .55rem; padding: .85rem .9rem;
-  border-radius: .85rem; background: linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.015));
-  border: 1px solid rgba(255,255,255,.08); color: #e5e7eb; font-family: inherit; }
-.pro-card[data-cat="insurance"] { --c: #34d399; }
-.pro-card[data-cat="agent"] { --c: #fbbf24; }
-.pro-card[data-cat="other"] { --c: #a78bfa; }
-.pro-top { display: flex; gap: .75rem; align-items: center; min-width: 0; }
-.pro-img { flex: none; width: 56px; height: 56px; border-radius: .7rem; background: #1a2230; display: grid; place-items: center;
-  color: var(--c); border: 1px solid rgba(255,255,255,.08); }
-.pro-img.cover { object-fit: cover; }
-.pro-img.contain { object-fit: contain; background: #f4f5f7; padding: 5px; }
-.pro-id { min-width: 0; }
-.pro-cat { display: inline-flex; align-items: center; gap: .3rem; font-size: 10.5px; font-weight: 700; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--c); }
-.pro-name { margin: .1rem 0 0; font-size: .95rem; font-weight: 700; line-height: 1.25; color: #fff;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pro-person { margin: .05rem 0 0; font-size: .78rem; color: #9ca3af; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pro-headline { margin: 0; font-size: .83rem; line-height: 1.45; color: #c9d1dc;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.pro-area { margin: 0; display: flex; align-items: center; gap: .3rem; font-size: .74rem; color: #8b95a7; }
-.pro-actions { margin-top: auto; display: flex; gap: .4rem; flex-wrap: wrap; }
-.pro-btn { display: inline-flex; align-items: center; gap: .35rem; padding: .42rem .7rem; border-radius: .55rem; font-size: .78rem;
-  font-weight: 600; text-decoration: none; color: #e5e7eb; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1);
-  transition: background .15s, border-color .15s; white-space: nowrap; }
-.pro-btn:hover { background: rgba(255,255,255,.1); border-color: rgba(255,255,255,.2); }
-.pro-btn.primary { background: color-mix(in srgb, var(--c) 18%, transparent); border-color: color-mix(in srgb, var(--c) 45%, transparent); color: #fff; }
-.pro-btn.primary:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }
-.pro-btn.icon { padding: .42rem .5rem; }
-.pro-btn:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
-.pro-none { font-size: .75rem; color: #6b7280; }
-/* ── slim strip above the map ── */
+/* Sponsored local professionals: the strip above the map (and the CMS preview).
+   Each banner has its own colour (by category, or chosen in the CMS); two
+   sit side by side and the row slides left when there are more. */
 #pros-strip { margin: 0 0 .75rem; }
-.pros.row { margin: 0; padding: .45rem .55rem .5rem; border-radius: .9rem; }
-.pros.row .pros-head { margin: 0 .2rem .4rem; }
-.pros.row .pros-title { font-size: .72rem; }
-.pros.row .pros-sub { font-size: .7rem; }
-.pros.row .pros-tag { font-size: 9px; padding: .08rem .4rem; }
-.pros.row .pros-grid { gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); }
-.pros.row .pro-slot { flex-direction: row; align-items: stretch; container-type: inline-size; }
-.pros.row .pro-stage { min-width: 0; }
-.pros.row .pro-dots { flex-direction: column; justify-content: center; padding: 0 0 0 .35rem; gap: .3rem; }
-.pro-card.row { flex-direction: row; align-items: center; gap: .7rem; padding: .5rem .6rem; border-radius: .7rem; }
-.pro-card.row .pro-img { width: 44px; height: 44px; border-radius: .55rem; }
-.pro-card.row .pro-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
-.pro-card.row .pro-name { margin: 0; font-size: .86rem; }
-.pro-card.row .pro-line { margin: 0; display: flex; align-items: baseline; gap: .45rem; min-width: 0; white-space: nowrap; }
-.pro-card.row .pro-cat { flex: none; font-size: 9.5px; }
-.pro-card.row .pro-headline { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; color: #b8c1cd; }
-.pro-card.row .pro-headline::before { content: "·"; margin-right: .45rem; color: #4b5563; }
-.pro-card.row .pro-area { font-size: .68rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.pro-card.row .pro-actions { margin: 0; flex: none; flex-wrap: nowrap; }
-.pro-card.row .pro-btn { padding: .36rem .6rem; font-size: .74rem; }
-.pro-card.row .pro-btn[data-pro-link="phone"] span { display: none; }      /* icon only: room for the name */
-@media (min-width: 1500px) { .pro-card.row .pro-btn[data-pro-link="phone"] span { display: inline; } }
-/* Narrow cards: the Website button keeps its icon only, the name gets the room. */
-@container (max-width: 400px) {
-  .pro-card.row .pro-btn.primary span { display: none; }
-  .pro-card.row .pro-btn.primary { padding: .36rem .5rem; }
-}
-@container (max-width: 300px) { .pro-card.row .pro-area { display: none; } }
-/* Phones: one card (the first category); the others still rotate in their own slots on wider screens. */
-@media (max-width: 699px) { .pros.row .pro-slot:nth-child(n+2) { display: none; } }
+.pros { padding: .45rem .55rem .55rem; border-radius: .9rem; background: #0f141d; border: 1px solid rgba(255,255,255,.07); }
+.pros-head { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; margin: 0 .2rem .4rem; }
+.pros-title { font-size: .72rem; font-weight: 700; color: #e5e7eb; letter-spacing: .01em; }
+.pros-sub { font-size: .7rem; color: #8b95a7; }
+.pros-tag { margin-left: auto; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: #8b95a7; border: 1px solid rgba(255,255,255,.12); padding: .08rem .4rem; border-radius: 999px; }
 
-@media (prefers-reduced-motion: reduce) { .pro-stage { transition: none; } }
+/* Two banners per view (one on narrow screens); the track slides left. */
+.pros-viewport { overflow: hidden; border-radius: .75rem; }
+.pros-track { --gap: .55rem; display: flex; gap: var(--gap); column-gap: var(--gap); will-change: transform; }
+.pro-item { flex: 0 0 calc((100% - var(--gap)) / 2); min-width: 0; display: flex; container-type: inline-size; }
+@media (max-width: 699px) { .pro-item { flex-basis: 100%; } }
+
+/* ── banner card ── */
+.pro-card { --bg1: #1e3a8a; --bg2: #2563eb; --ring: rgba(147,197,253,.35);
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: .7rem; padding: .55rem .65rem; border-radius: .75rem;
+  color: #fff; font-family: inherit; position: relative; overflow: hidden;
+  background: radial-gradient(120% 140% at 100% 0%, rgba(255,255,255,.16), transparent 55%), linear-gradient(120deg, var(--bg1), var(--bg2));
+  border: 1px solid var(--ring); box-shadow: 0 6px 18px rgba(0,0,0,.28); }
+.pro-card.theme-blue    { --bg1: #172554; --bg2: #1d4ed8; --ring: rgba(147,197,253,.35); }
+.pro-card.theme-emerald { --bg1: #022c22; --bg2: #047857; --ring: rgba(110,231,183,.35); }
+.pro-card.theme-amber   { --bg1: #451a03; --bg2: #b45309; --ring: rgba(252,211,77,.38); }
+.pro-card.theme-plum    { --bg1: #2e1065; --bg2: #7c3aed; --ring: rgba(196,181,253,.38); }
+.pro-card.theme-crimson { --bg1: #450a0a; --bg2: #b91c1c; --ring: rgba(252,165,165,.38); }
+.pro-card.theme-teal    { --bg1: #042f2e; --bg2: #0f766e; --ring: rgba(94,234,212,.35); }
+.pro-card.theme-slate   { --bg1: #0f172a; --bg2: #475569; --ring: rgba(203,213,225,.3); }
+.pro-img { flex: none; width: 46px; height: 46px; border-radius: .6rem; background: rgba(255,255,255,.12); display: grid; place-items: center;
+  color: #fff; border: 1px solid rgba(255,255,255,.25); }
+.pro-img.cover { object-fit: cover; }
+.pro-img.contain { object-fit: contain; background: #fff; padding: 4px; }
+.pro-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .08rem; }
+.pro-name { margin: 0; font-size: .9rem; font-weight: 750; line-height: 1.2; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pro-line { margin: 0; display: flex; align-items: baseline; gap: .45rem; min-width: 0; white-space: nowrap; }
+.pro-cat { flex: none; display: inline-flex; align-items: center; gap: .28rem; font-size: 9.5px; font-weight: 750; letter-spacing: .05em;
+  text-transform: uppercase; color: rgba(255,255,255,.9); }
+.pro-headline { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: .76rem; color: rgba(255,255,255,.88); }
+.pro-headline::before { content: "·"; margin-right: .45rem; color: rgba(255,255,255,.5); }
+.pro-area { margin: 0; display: flex; align-items: center; gap: .28rem; font-size: .68rem; color: rgba(255,255,255,.72);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pro-area svg { flex: none; }
+.pro-actions { flex: none; display: flex; gap: .35rem; }
+.pro-btn { display: inline-flex; align-items: center; gap: .3rem; padding: .38rem .62rem; border-radius: .55rem; font-size: .75rem;
+  font-weight: 700; text-decoration: none; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.28);
+  transition: background .15s, transform .15s; white-space: nowrap; }
+.pro-btn:hover { background: rgba(255,255,255,.24); }
+.pro-btn.primary { background: #fff; color: #0b1220; border-color: #fff; }
+.pro-btn.primary:hover { background: #f1f5f9; transform: translateY(-1px); }
+.pro-btn.icon { padding: .38rem .48rem; }
+.pro-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.pro-none { font-size: .72rem; color: rgba(255,255,255,.7); }
+
+/* Narrow banners keep the name readable: Website shrinks to an icon, then the area line goes. */
+@container (max-width: 380px) {
+  .pro-btn.primary span { display: none; }
+  .pro-btn.primary { padding: .38rem .5rem; }
+}
+@container (max-width: 300px) { .pro-area { display: none; } }
+
+@media (prefers-reduced-motion: reduce) { .pros-track { transition: none !important; } .pro-btn { transition: none; } }
 @media print { #pros-strip { display: none !important; } }
