@@ -9,7 +9,7 @@
     agent: { label: 'Real estate agent', theme: 'amber', icon: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>' },
     other: { label: 'Home services', theme: 'plum', icon: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4 2.5-2.5z"/>' },
   };
-  const THEMES = { blue: 'Ocean blue', emerald: 'Emerald', amber: 'Amber', plum: 'Plum', crimson: 'Crimson', teal: 'Teal', slate: 'Slate' };
+  const THEMES = { blue: 'Ocean blue', emerald: 'Emerald', amber: 'Orange', plum: 'Plum', crimson: 'Crimson', teal: 'Teal', slate: 'Slate' };
   const ORDER = ['lender', 'insurance', 'agent', 'other'];
   const ROTATE_MS = 9000;
   const SLIDE_MS = 650;
@@ -25,7 +25,15 @@
   const zipText = (zips, max = 3) => (zips.length <= max ? zips.join(', ') : `${zips.slice(0, max).join(', ')} +${zips.length - max}`);
   const themeOf = (ad) => (THEMES[ad.theme] ? ad.theme : (CAT[ad.category] || CAT.other).theme);
 
-  /** One professional's banner: picture · name / category · headline / contact · area · buttons. */
+  // The geometric corner on the right of every banner (grey facets + a stripe in the banner colour).
+  const ART = `<span class="pro-art" aria-hidden="true"><svg viewBox="0 0 100 100" preserveAspectRatio="none">
+    <polygon class="f-dark" points="40,46 78,100 0,100"/>
+    <polygon class="f-deep" points="66,100 100,50 100,100"/>
+    <polygon class="f-stripe" points="36,100 100,22 100,50 66,100"/>
+    <polygon class="f-white" points="0,0 6,0 40,46 0,100"/>
+  </svg></span>`;
+
+  /** One professional's banner: picture · name / headline / category · contact · area · buttons. */
   function card(ad) {
     const cat = CAT[ad.category] || CAT.other;
     const serves = (ad.servesSelected && ad.servesSelected.length) ? ad.servesSelected : (ad.zips || []);
@@ -40,11 +48,12 @@
     if (ad.email) actions.push(`<a class="pro-btn icon" href="mailto:${esc(ad.email)}" target="_blank" rel="noopener" data-pro-link="email" title="Email ${esc(ad.email)}" aria-label="Email ${esc(ad.email)}">${svg(ICON.mail, 14)}</a>`);
     const sub = [ad.contactName ? esc(ad.contactName) : '', area].filter(Boolean).join(' · ');
     return `<div class="pro-card theme-${themeOf(ad)}" data-cat="${esc(ad.category || 'other')}" data-id="${esc(ad.id || '')}">
+      ${ART}
       ${img}
       <div class="pro-main">
         <h4 class="pro-name" title="${esc(ad.title || '')}">${esc(ad.title || 'Business name')}</h4>
-        <p class="pro-line"><span class="pro-cat">${svg(cat.icon, 11)}${esc(cat.label)}</span>${ad.headline ? `<span class="pro-headline" title="${esc(ad.headline)}">${esc(ad.headline)}</span>` : ''}</p>
-        <p class="pro-area">${svg(ICON.pin, 11)}${sub}</p>
+        ${ad.headline ? `<p class="pro-headline" title="${esc(ad.headline)}">${esc(ad.headline)}</p>` : ''}
+        <p class="pro-line"><span class="pro-cat">${svg(cat.icon, 11)}${esc(cat.label)}</span><span class="pro-area">${svg(ICON.pin, 11)}${sub}</span></p>
       </div>
       <div class="pro-actions">${actions.join('') || '<span class="pro-none">Add a website, phone or email</span>'}</div>
     </div>`;
