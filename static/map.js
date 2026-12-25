@@ -610,6 +610,7 @@
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
     const data = await api('/api/report', params);
+    loadSponsors();
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats, data.current);
     loadMarketOverview();
@@ -2496,47 +2497,22 @@
   window.addEventListener('resdogs:account', (e) => applyAccount(e.detail));
   if (window.RESDOGS_ACCOUNT) applyAccount(window.RESDOGS_ACCOUNT);
 
-  // ── ads ───────────────────────────────────────────────────────────────────
-  function initAds() {
-    api('/api/ads').then(({ ads = [] }) => {
-      const by = { top: [], bottom: [], corner: [], right: [] };
-      ads.forEach((a) => { (by[a.placement] || by.corner).push(a); });
-      const slots = [
-        ['ad-top', by.top],
-        ['ad-bottom', by.bottom],
-        ['ad-left', by.corner],
-        ['ad-right', by.right],
-      ];
-      slots.forEach(([id, list]) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        if (!list.length) { el.hidden = true; return; }
-        const ad = list[Math.floor(Math.random() * list.length)];
-        const media = ad.mediaType === 'video'
-          ? `<video src="${ad.mediaUrl}" autoplay loop muted playsinline></video>`
-          : `<img src="${ad.mediaUrl}" alt="${(ad.title || '').replace(/"/g, '&quot;')}"/>`;
-        const rawTarget = String(ad.targetUrl || '');
-        const isPhone = /^[+]?[\d\s().-]{7,}$/.test(rawTarget);
-        const adHref = isPhone
-          ? 'sms:' + rawTarget.replace(/[^\d+]/g, '')
-          : (rawTarget || '#');
-        const adTarget = isPhone ? '' : ' target="_blank" rel="noopener"';
-        el.innerHTML = `<span class="sponsored">Sponsored</span><a href="${adHref.replace(/"/g, '&quot;')}"${adTarget}>${media}</a>`;
-        el.hidden = false;
-      });
-
-      // The map fills the screen when there are no ads; each active banner
-      // takes height back and each skyscraper takes width.
-      document.body.classList.toggle('ads-top', by.top.length > 0);
-      document.body.classList.toggle('ads-bottom', by.bottom.length > 0);
-      document.body.classList.toggle('ads-side', by.corner.length > 0 || by.right.length > 0);
-      if (state.map) {
-        setTimeout(() => {
-          state.map.resize();
-          fitToAreas();
-        }, 60);
-      }
-    }).catch(() => {});
+  // ── sponsored local professionals ──────────────────────────────────────────
+  // Shown in the report for the selected areas' ZIP codes (Houston-wide ones
+  // when nothing matches); several for the same area rotate slowly.
+  let sponsorSeq = 0;
+  async function loadSponsors() {
+    const host = document.getElementById('pros-strip');
+    if (!host || !window.ResdogsSponsor) return;
+    const seq = ++sponsorSeq;
+    const params = new URLSearchParams({ boundary: state.boundary, selected: selectedIds().join('|') });
+    try {
+      const data = await api('/api/ads', params);
+      if (seq !== sponsorSeq) return;               // a newer selection already asked
+      window.ResdogsSponsor.strip(host, data);
+    } catch (err) {
+      if (seq === sponsorSeq) window.ResdogsSponsor.strip(host, { ads: [] });
+    }
   }
 
   // ── Hommie AI chat ─────────────────────────────────────────────────────────
@@ -3157,7 +3133,6 @@
     initMap();
     initDrawCanvas();
     initChat();
-    initAds();
     syncPinButtons();
     initTour();
     // Proximity manifest (kept for compatibility; rows = 0 after the exact-only

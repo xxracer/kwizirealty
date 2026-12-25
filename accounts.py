@@ -219,9 +219,74 @@ def delete_company(company_id: str) -> None:
 
 # ── plan resolution ─────────────────────────────────────────────────────────
 
-def _admins() -> set[str]:
+# Admins = the owners in NEXT_PUBLIC_CMS_ALLOWED_EMAILS (Vercel; permanent, so
+# the owner can never be locked out) + the ones added in the CMS, stored in
+# Firestore cms_config/admins { emails: [...] }.
+
+_EXTRA = {"at": 0.0, "value": None}
+ADMINS_TTL = 5.0
+
+
+def owner_admins() -> set[str]:
     raw = fd._env("NEXT_PUBLIC_CMS_ALLOWED_EMAILS") or ""
     return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def _read_extra_admins() -> list[str]:
+    docs = fd._fs_list("cms_config")
+    doc = next((d for d in docs if d.get("_id") == "admins"), {}) or {}
+    return sorted({str(e).strip().lower() for e in (doc.get("emails") or []) if str(e).strip()})
+
+
+def extra_admins() -> set[str]:
+    """CMS-added admins (cached a few seconds; an unreadable list grants nothing)."""
+    now = time.time()
+    if _EXTRA["value"] is not None and now - _EXTRA["at"] < ADMINS_TTL:
+        return _EXTRA["value"]
+    try:
+        value = set(_read_extra_admins())
+    except Exception:  # noqa: BLE001
+        value = set()
+    _EXTRA.update({"at": now, "value": value})
+    return value
+
+
+def _admins() -> set[str]:
+    return owner_admins() | extra_admins()
+
+
+def list_admins() -> list[dict]:
+    owners = owner_admins()
+    rows = [{"email": e, "permanent": True} for e in sorted(owners)]
+    rows += [{"email": e, "permanent": False} for e in _read_extra_admins() if e not in owners]
+    return rows
+
+
+def _save_extra_admins(emails: list[str]) -> None:
+    fd.fs_write("cms_config", "admins", {"emails": sorted(set(emails))}, merge=True)
+    _EXTRA.update({"at": 0.0, "value": None})
+
+
+def add_admin(email: str) -> list[dict]:
+    email = (email or "").strip().lower()
+    if "@" not in email or " " in email or len(email) > 254:
+        raise HTTPException(status_code=400, detail="A valid email is required")
+    if email not in owner_admins():
+        _save_extra_admins(_read_extra_admins() + [email])
+    return list_admins()
+
+
+def remove_admin(email: str, by: str) -> list[dict]:
+    email = (email or "").strip().lower()
+    if email in owner_admins():
+        raise HTTPException(status_code=400, detail="Owner admins are set in Vercel and cannot be removed here")
+    if email == (by or "").strip().lower():
+        raise HTTPException(status_code=400, detail="You cannot remove your own admin access")
+    current = _read_extra_admins()
+    if email not in current:
+        raise HTTPException(status_code=404, detail="Not an admin")
+    _save_extra_admins([e for e in current if e != email])
+    return list_admins()
 
 
 # ── the access-control switch (cms_config/auth) ─────────────────────────────
@@ -259,13 +324,13 @@ def set_gate(enabled: bool) -> dict:
     return get_gate()
 
 
-def resolve_account(email: str | None) -> dict:
+def resolve_account(email: str | None, verified: bool = False) -> dict:
     """The effective account, after the owner's access-control switch.
 
     With user management OFF (the MVP default) every visitor gets the full
     map for free; with it ON the plan model decides.
     """
-    account = _resolve_profile(email)
+    account = _resolve_profile(email, verified)
     gate = get_gate()
     account["gateEnabled"] = gate["userManagementEnabled"]
     if not gate["userManagementEnabled"]:
@@ -273,7 +338,7 @@ def resolve_account(email: str | None) -> dict:
     return account
 
 
-def _resolve_profile(email: str | None) -> dict:
+def _resolve_profile(email: str | None, verified: bool = False) -> dict:
     """The plan derived from the user / company records."""
     email = (email or "").strip().lower()
     if not email:
@@ -281,7 +346,7 @@ def _resolve_profile(email: str | None) -> dict:
                 "name": None, "role": "guest", "company": None,
                 "subscriptionStatus": None, "isAdmin": False}
 
-    if email in _admins():
+    if verified and email in _admins():          # admin only with a verified email
         return {"signedIn": True, "email": email, "plan": "enterprise",
                 "name": email.split("@")[0], "role": "admin", "company": None,
                 "subscriptionStatus": "active", "isAdmin": True}
@@ -315,6 +380,12 @@ def _resolve_profile(email: str | None) -> dict:
     return {"signedIn": True, "email": email, "plan": "free",
             "name": email.split("@")[0], "role": "user", "company": None,
             "subscriptionStatus": None, "isAdmin": False}
+
+
+def account_for_token(authorization: str | None) -> dict:
+    """The effective account behind a Firebase ID token (free if none/invalid)."""
+    info = verify_id_token(authorization) or {}
+    return resolve_account(info.get("email"), bool(info.get("email_verified")))
 
 
 def verify_id_token(authorization: str | None) -> dict | None:

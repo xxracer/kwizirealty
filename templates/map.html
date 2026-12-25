@@ -8,6 +8,7 @@
 <link rel="icon" href="/static/red-dogs-logo.png"/>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"/>
 <link rel="stylesheet" href="/static/app.css?v={{ v }}"/>
+<link rel="stylesheet" href="/static/sponsor.css?v={{ v }}"/>
 </head>
 <body>
 {% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
@@ -376,9 +377,7 @@
     <!-- ── main ──────────────────────────────────────────────────────────── -->
     <main class="main-col">
       <div class="main-inner">
-        <div class="ad-slot ad-banner" id="ad-top" hidden></div>
         <div class="map-row">
-          <div class="ad-slot ad-side" id="ad-left" hidden></div>
           <div class="map-card">
           <div class="map-shell">
             <div class="map-toolbar">
@@ -440,10 +439,8 @@
               </div>
             </div>
           </div>
-          <div class="ad-slot ad-side" id="ad-right" hidden></div>
         </div>
         </div><!-- /map-row: the report must sit BELOW the map, full width -->
-        <div class="ad-slot ad-banner" id="ad-bottom" hidden></div>
 
         <!-- ── report ──────────────────────────────────────────────────── -->
         <div class="report" id="report" hidden>
@@ -467,6 +464,9 @@
                 </button>
               </div>
             </div>
+
+            <!-- Sponsored local professionals for the selected areas (static/sponsor.js). -->
+            <div id="pros-strip" hidden></div>
 
             <div class="report-cards" id="report-cards">
               <div class="card accent" data-card="market-overview" style="color:#60a5fa">
@@ -625,6 +625,7 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/pmtiles@3.2.0/dist/pmtiles.js"></script>
 <script type="module" src="/static/account.js?v={{ v }}"></script>
+<script src="/static/sponsor.js?v={{ v }}"></script>
 <script src="/static/map.js?v={{ v }}"></script>
 </body>
 </html>

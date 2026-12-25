@@ -146,7 +146,7 @@
   .alert-desc { font-size: .75rem; color: #9ca3af; margin-top: .15rem; }
   .alert-actions { display: flex; gap: .5rem; flex-shrink: 0; flex-wrap: wrap; }
   .btn.orange { background: #ea580c; } .btn.orange:hover { background: #f97316; }
-  .btn.emerald { background: #059669; } .btn.emerald:hover { background: #10b981; }
+  .btn.emerald { background: #059669; color: #fff; } .btn.emerald:hover { background: #10b981; color: #fff; }
   .btn.danger-ghost { background: transparent; color: #fb7185; border: 1px solid rgba(244,63,94,.4); }
   .grid3 { display: grid; grid-template-columns: 1fr; gap: 1rem; }
   @media (min-width: 700px) { .grid3 { grid-template-columns: repeat(2,1fr); } }
@@ -186,6 +186,23 @@
   @media (min-width: 700px) { .view-head { flex-direction: row; align-items: center; justify-content: space-between; } }
   .view-head h3 { font-size: 1.05rem; font-weight: 700; margin: 0; display: flex; align-items: center; gap: .5rem; }
   .view-head p { font-size: .8rem; color: #9ca3af; margin: .15rem 0 0; }
+  /* sponsored professionals */
+  .sp-layout { display: grid; gap: 1.25rem; }
+  @media (min-width: 1100px) { .sp-layout { grid-template-columns: 1.35fr 1fr; align-items: start; } .sp-preview { position: sticky; top: 1rem; } }
+  .sp-preview .pros { margin: .35rem 0 0; }
+  .fit-choice { display: flex; gap: 1.2rem; flex-wrap: wrap; margin-top: .55rem; font-size: .78rem; }
+  .fit-choice label { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
+  .zip-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
+  .zip-chip { font-size: .7rem; font-weight: 600; padding: .12rem .45rem; border-radius: 999px; background: rgba(59,130,246,.14); color: #bfdbfe; }
+  .zip-chip.bad { background: rgba(220,38,38,.18); color: #fecaca; text-decoration: line-through; }
+  .sp-item { display: flex; flex-direction: column; gap: .6rem; padding: .9rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--border); }
+  .sp-item-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .sp-item .badge { position: static; font-size: 10px; font-weight: 700; text-transform: uppercase; padding: .2rem .45rem; border-radius: .25rem; }
+  .sp-item .badge.active { background: #10b981; color: #fff; } .sp-item .badge.inactive { background: #1f2937; color: #9ca3af; }
+  .sp-item .badge.expired { background: #92400e; color: #fde68a; } .sp-item .badge.broken { background: #7f1d1d; color: #fecaca; }
+  .sp-item .state { font-size: .72rem; color: #9ca3af; margin: 0; } .sp-item .state.live { color: #34d399; }
+  .sp-item-foot { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding-top: .6rem; border-top: 1px solid var(--border); }
+  .sp-end { display: flex; align-items: center; gap: .4rem; } .sp-end input { width: auto; color-scheme: dark; }
   .ad-grid { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
   @media (min-width: 800px) { .ad-grid { grid-template-columns: repeat(2,1fr); } }
   @media (min-width: 1200px) { .ad-grid { grid-template-columns: repeat(3,1fr); } }
@@ -214,6 +231,12 @@
   .toggle span { position: absolute; top: .25rem; left: .25rem; width: 1rem; height: 1rem; border-radius: 50%; background: #fff; transition: transform .15s; }
   .toggle[aria-checked="true"] { background: #10b981; }
   .toggle[aria-checked="true"] span { transform: translateX(1.25rem); }
+  .admins-list { list-style: none; margin: .8rem 0 0; padding: 0; display: grid; gap: .4rem; }
+  .admins-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .7rem;
+    border: 1px solid var(--border); border-radius: .6rem; font-size: .82rem; }
+  .admins-list .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: .15rem .4rem; border-radius: .25rem;
+    background: rgba(16,185,129,.15); color: #34d399; margin-left: .5rem; }
+  .admins-list .tag.you { background: rgba(59,130,246,.15); color: #93c5fd; }
   .cms-table { width: 100%; border-collapse: collapse; font-size: .82rem; text-align: left; }
   .cms-table thead { background: var(--background); }
   .cms-table th { padding: .7rem 1.2rem; color: #9ca3af; font-weight: 500; font-size: .75rem; border-bottom: 1px solid var(--border); }
@@ -351,8 +374,10 @@
   .rp-note { font-size: 11px; color: rgba(251,191,36,.85); margin: 0 0 .6rem; }
   .rp-actions { display: flex; gap: .5rem; }
   .rp-actions .btn { flex: 1; padding: .65rem; font-size: .85rem; }
-  .btn.emerald { background: #059669; } .btn.emerald:hover { background: #10b981; }
+  .btn.emerald { background: #059669; color: #fff; } .btn.emerald:hover { background: #10b981; color: #fff; }
 </style>
+<link rel="stylesheet" href="/static/sponsor.css?v={{ v }}"/>
+<script src="/static/sponsor.js?v={{ v }}"></script>
 </head>
 <body>
 {% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
@@ -788,48 +813,64 @@
         </div>
       </section>
 
-      <!-- ADS -->
+      <!-- ADS: sponsored local professionals -->
       <section id="view-ads" class="hidden">
         <div class="view-head">
           <div>
-            <h3><span class="purple" id="ic-megaphone"></span> Advertising Campaigns</h3>
-            <p>Manage banner and video ads shown on the map</p>
+            <h3><span class="purple" id="ic-megaphone"></span> Sponsored Professionals</h3>
+            <p>Lenders, insurance and real estate agents shown in area reports for the ZIP codes they serve</p>
           </div>
           <button class="btn" id="ad-new">＋ New Campaign</button>
         </div>
 
-        <form id="ad-form" class="card2 hidden" style="padding:1.4rem">
-          <h4 id="ad-form-title" style="margin:0 0 1rem;font-weight:600">Create New Ad Campaign</h4>
-          <div class="grid2">
-            <div><span class="label">Campaign Title</span><input id="ad-title" type="text" placeholder="e.g. Summer Sale 2026"/></div>
-            <div><span class="label">Name of Beneficiary</span><input id="ad-beneficiary" type="text" placeholder="e.g. Susy"/></div>
-            <div><span class="label">Link or Phone Number (a phone opens the SMS app when clicked)</span><input id="ad-url" type="text" placeholder="https://example.com or +1 555-0123 (opens SMS)"/></div>
-            <div><span class="label">Show until (optional, last day on the map)</span><input id="ad-end" type="date"/></div>
-            <div style="grid-column:1/-1">
-              <span class="label">Banner Placement (where the ad appears relative to the map)</span>
-              <select id="ad-placement">
-                <option value="corner">Left of the map (side column) — 160 × 600 px (vertical skyscraper)</option>
-                <option value="top">Above the map (thin banner) — 1024 × 80 px (wide thin strip)</option>
-                <option value="bottom">Below the map (thin banner) — 1024 × 80 px (wide thin strip)</option>
-                <option value="right">Right of the map (side column) — 160 × 600 px (vertical skyscraper)</option>
-              </select>
-              <div style="display:flex;align-items:center;gap:.75rem;margin-top:.5rem">
-                <div id="ad-size-box" style="background:#fff;border-radius:.2rem;display:flex;align-items:center;justify-content:center"></div>
-                <p class="muted" style="font-size:.72rem;margin:0">Recommended image size: <span id="ad-size-label" class="purple" style="font-weight:600"></span></p>
+        <form id="ad-form" class="card2 hidden" style="padding:1.4rem" novalidate>
+          <h4 id="ad-form-title" style="margin:0 0 1rem;font-weight:600">Create New Campaign</h4>
+          <div class="sp-layout">
+            <div class="sp-fields">
+              <div class="grid2">
+                <div><span class="label">Business or professional name *</span><input id="ad-title" type="text" maxlength="80" placeholder="e.g. Bayou City Home Loans"/></div>
+                <div><span class="label">Category *</span>
+                  <select id="ad-category">
+                    <option value="lender">Mortgage lender</option>
+                    <option value="insurance">Insurance</option>
+                    <option value="agent">Real estate agent</option>
+                    <option value="other">Home services (inspector, title, contractor…)</option>
+                  </select>
+                </div>
+                <div><span class="label">Contact person</span><input id="ad-contact" type="text" maxlength="80" placeholder="e.g. Maria Lopez, NMLS #123456"/></div>
+                <div><span class="label">Headline <span class="muted" id="ad-headline-count">0/140</span></span><input id="ad-headline" type="text" maxlength="140" placeholder="e.g. Local lender · pre-approval in 24 hours"/></div>
+                <div><span class="label">Website (opens in a new tab)</span><input id="ad-website" type="text" placeholder="www.example.com"/></div>
+                <div><span class="label">Phone</span><input id="ad-phone" type="text" placeholder="(713) 555-0123"/></div>
+                <div><span class="label">Email</span><input id="ad-email" type="text" placeholder="name@example.com"/></div>
+                <div><span class="label">Show until (optional, last day shown)</span><input id="ad-end" type="date"/></div>
+                <div style="grid-column:1/-1">
+                  <span class="label">ZIP codes served</span>
+                  <input id="ad-zips" type="text" placeholder="e.g. 77005, 77025, 77030 — leave empty to show in every area"/>
+                  <div class="zip-chips" id="ad-zip-chips"></div>
+                  <p class="muted" id="ad-zip-note" style="font-size:.7rem;margin:.3rem 0 0">Shown when a visitor's selected areas include one of these ZIP codes. Empty = all of Houston.</p>
+                </div>
+                <div style="grid-column:1/-1">
+                  <span class="label">Photo or logo *</span>
+                  <label class="drop" id="ad-drop" for="ad-file">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+                    <span id="ad-file-label" style="font-size:.85rem;color:#9ca3af">Click to browse or drag a picture here</span>
+                    <span class="muted" style="font-size:.7rem">JPEG, PNG, TIFF, WebP, GIF or BMP. Large pictures are resized automatically.</span>
+                    <input id="ad-file" type="file" accept="image/*,.tif,.tiff" hidden/>
+                  </label>
+                  <div class="fit-choice">
+                    <label><input type="radio" name="ad-fit" value="cover" checked/> Photo <span class="muted">(fills the square)</span></label>
+                    <label><input type="radio" name="ad-fit" value="contain"/> Logo <span class="muted">(fits on a light background)</span></label>
+                  </div>
+                </div>
+                <div style="grid-column:1/-1"><span class="label">Billed to (internal, never shown)</span><input id="ad-beneficiary" type="text" maxlength="120" placeholder="e.g. invoice contact or contract number"/></div>
               </div>
             </div>
-            <div style="grid-column:1/-1">
-              <span class="label">Media Upload (Image, GIF, MP4)</span>
-              <label class="drop" id="ad-drop" for="ad-file">
-                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
-                <span id="ad-file-label" style="font-size:.85rem;color:#9ca3af">Click to browse or drag file here</span>
-                <span class="muted" style="font-size:.7rem" id="ad-file-hint">Recommended for left of the map: 160 × 600 px. Max size 20MB.</span>
-                <input id="ad-file" type="file" accept="image/*,video/mp4" hidden/>
-              </label>
-              <div id="ad-preview-wrap" class="hidden" style="margin-top:.6rem">
-                <div id="ad-preview" style="background:#000;border-radius:.5rem;overflow:hidden;display:flex;align-items:center;justify-content:center"></div>
-              </div>
-            </div>
+            <aside class="sp-preview">
+              <span class="label">Preview — as visitors see it in the report</span>
+              <div class="pros"><div class="pros-head"><span class="pros-title">Local professionals</span><span class="pros-sub" id="ad-preview-sub">across Houston</span><span class="pros-tag">Sponsored</span></div>
+                <div id="ad-preview-card"></div></div>
+              <p class="muted" style="font-size:.7rem;margin:.5rem 0 0;line-height:1.5">One card per category appears for the selected areas. Several campaigns in the same category and area take turns every 9 seconds.</p>
+            </aside>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:.5rem;padding-top:1rem;margin-top:1rem;border-top:1px solid var(--border)">
             <span id="ad-msg" style="font-size:.78rem;align-self:center;margin-right:auto"></span>
@@ -849,6 +890,19 @@
             <p>Manage who can access the system</p>
           </div>
           <button class="btn" id="u-new">＋ New User</button>
+        </div>
+
+        <div class="card2" id="admins-card" hidden style="margin-bottom:1rem">
+          <h4 style="margin:0;display:flex;align-items:center;gap:.5rem"><span class="emerald">🔑</span> Administrators</h4>
+          <p class="muted" style="font-size:.72rem;margin:.35rem 0 0;line-height:1.5">
+            Only these accounts can open the CMS (data management, ads, users). They sign in with Google
+            or email using exactly this address. <b>Owner</b> admins are set in Vercel and cannot be removed here.
+          </p>
+          <ul id="admins-list" class="admins-list"></ul>
+          <form id="admin-add" style="display:flex;gap:.5rem;margin-top:.6rem">
+            <input id="admin-email" type="email" placeholder="name@example.com" autocomplete="off" style="flex:1"/>
+            <button class="btn emerald" type="submit">Add admin</button>
+          </form>
         </div>
 
         <div class="card2" id="gate-card">
@@ -1087,8 +1141,7 @@
 
     let account = { plan: 'free', isAdmin: false };
     try { account = await api('/api/me'); } catch (err) { console.warn(err); }
-    const allowed = (cfg.allowedEmails || []).map((e) => e.toLowerCase());
-    const isAdmin = account.isAdmin || allowed.includes(state.email.toLowerCase());
+    const isAdmin = !!account.isAdmin;          // decided by the server
     const isEnterprise = account.plan === 'enterprise';
     if (!isAdmin && !isEnterprise) { await signOut(auth); location.replace('/login?next=/admin'); return; }
 
@@ -1138,7 +1191,8 @@
       $('view-users').classList.remove('hidden');
       const isAdmin = !!state.isAdmin;
       $('u-new').hidden = !isAdmin;
-      if (isAdmin) { loadUsers(); loadCompanies(); } else { loadMyCompany(); }
+      $('admins-card').hidden = !isAdmin;
+      if (isAdmin) { loadAdmins(); loadUsers(); loadCompanies(); } else { loadMyCompany(); }
     }
     else {
       $('view-section').classList.remove('hidden');
@@ -2089,81 +2143,158 @@
     finally { btn.disabled = false; }
   }
 
-  // ── ads ───────────────────────────────────────────────────────────────────
-  const SIZE = { corner: [160, 600], top: [1024, 80], bottom: [1024, 80], right: [160, 600] };
-  const PLACE_LABEL = { corner: 'left of the map', top: 'above the map', bottom: 'below the map', right: 'right of the map' };
+  // ── ads: sponsored local professionals ──────────────────────────────────
   $('ic-megaphone').innerHTML = ICONS.ads;
+  const SP = window.ResdogsSponsor;
+  const fmtDay = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+  let knownZips = new Set();
+  let adEditing = null;           // the campaign being edited, or null when creating
+  let adPicture = null;           // { blob, url } of the prepared picture
+  const AD_PIC_MAX = 640;         // same as the server; the card shows ~56 px
 
-  function paintSizeBox() {
-    const placement = $('ad-placement').value;
-    const [w, h] = SIZE[placement] || SIZE.corner;
-    const scale = Math.min(220 / w, 150 / h, 1);
-    const box = $('ad-size-box');
-    box.style.width = `${Math.max(40, Math.round(w * scale))}px`;
-    box.style.height = `${Math.max(24, Math.round(h * scale))}px`;
-    box.innerHTML = `<span style="font-size:9px;font-weight:700;color:#111">${w}×${h}</span>`;
-    $('ad-size-label').textContent = `${w} × ${h} px`;
-    $('ad-file-hint').textContent = `Recommended for ${PLACE_LABEL[placement]}: ${w} × ${h} px. Max size 20MB.`;
+  function toast(message, type = 'success') {
+    const el = document.createElement('div');
+    el.className = `toast-cms ${type}`;
+    el.textContent = message;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 3200);
   }
-  $('ad-placement').addEventListener('change', paintSizeBox);
 
-  let adMediaUrl = null;
-  $('ad-file').addEventListener('change', () => {
-    const f = $('ad-file').files[0];
-    if (!f) return;
-    $('ad-file-label').textContent = f.name;
-    if (adMediaUrl) URL.revokeObjectURL(adMediaUrl);
-    adMediaUrl = URL.createObjectURL(f);
-    const prev = $('ad-preview');
-    const [w, h] = SIZE[$('ad-placement').value] || SIZE.corner;
-    prev.style.aspectRatio = `${w} / ${h}`;
-    prev.style.maxWidth = w <= 200 ? '200px' : '100%';
-    prev.style.width = '100%';
-    prev.innerHTML = f.type.startsWith('video/')
-      ? `<video src="${adMediaUrl}" autoplay loop muted playsinline style="width:100%;height:100%;object-fit:cover"></video>`
-      : `<img src="${adMediaUrl}" alt="" style="width:100%;height:100%;object-fit:cover"/>`;
-    $('ad-preview-wrap').classList.remove('hidden');
+  // Pictures: decoded in the browser (TIFF with a small decoder), shrunk and
+  // sent as WebP, so even a 30 MB photo uploads in a moment. The server
+  // re-checks and re-encodes whatever arrives.
+  const loadScript = (src) => new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src));
+    document.head.appendChild(s);
   });
+  let tiffReady = null;
+  function tiffDecoder() {
+    if (!tiffReady) {
+      tiffReady = loadScript('https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js')
+        .then(() => loadScript('https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.js'))
+        .then(() => window.UTIF);
+    }
+    return tiffReady;
+  }
+  async function decodePicture(file) {
+    const isTiff = /tiff?$/i.test(file.type) || /\.tiff?$/i.test(file.name);
+    if (isTiff) {
+      const UTIF = await tiffDecoder();
+      const buf = await file.arrayBuffer();
+      const ifds = UTIF.decode(buf);
+      if (!ifds.length) throw new Error('empty TIFF');
+      UTIF.decodeImage(buf, ifds[0]);
+      const rgba = UTIF.toRGBA8(ifds[0]);
+      const c = document.createElement('canvas'); c.width = ifds[0].width; c.height = ifds[0].height;
+      c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer), c.width, c.height), 0, 0);
+      return c;
+    }
+    return createImageBitmap(file, { imageOrientation: 'from-image' });
+  }
+  async function preparePicture(file) {
+    const src = await decodePicture(file);
+    const w = src.width, h = src.height;
+    if (!w || !h) throw new Error('empty picture');
+    const k = Math.min(1, AD_PIC_MAX / Math.max(w, h));
+    const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+    const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(src, 0, 0, c.width, c.height);
+    let blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.86));
+    if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+    return { blob, url: URL.createObjectURL(blob), from: `${w}×${h}`, to: `${c.width}×${c.height}` };
+  }
 
-  // The form creates a campaign, or edits one when adEditing holds a campaign.
-  let adEditing = null;
+  function zipTokens(text) { return [...new Set((String(text || '').match(/\b\d{5}\b/g) || []))].sort(); }
+  function paintZipChips() {
+    const zips = zipTokens($('ad-zips').value);
+    const bad = knownZips.size ? zips.filter((z) => !knownZips.has(z)) : [];
+    $('ad-zip-chips').innerHTML = zips.map((z) => `<span class="zip-chip${bad.includes(z) ? ' bad' : ''}" title="${bad.includes(z) ? 'Not a ZIP code on the map' : ''}">${z}</span>`).join('');
+    $('ad-zip-note').innerHTML = bad.length
+      ? `<span class="err">Not on the map: ${bad.join(', ')}</span>`
+      : zips.length ? `Shown when the selected areas include ${zips.length === 1 ? 'this ZIP code' : `one of these ${zips.length} ZIP codes`}.`
+        : 'Shown when a visitor’s selected areas include one of these ZIP codes. Empty = all of Houston.';
+    return { zips, bad };
+  }
+
+  function draft() {
+    return {
+      title: $('ad-title').value.trim(), category: $('ad-category').value, contactName: $('ad-contact').value.trim(),
+      headline: $('ad-headline').value.trim(), website: normalizeWeb($('ad-website').value), phone: $('ad-phone').value.trim(),
+      email: $('ad-email').value.trim(), zips: zipTokens($('ad-zips').value),
+      imageFit: document.querySelector('input[name="ad-fit"]:checked').value,
+      mediaUrl: adPicture ? adPicture.url : (adEditing && !adEditing.broken ? adEditing.mediaUrl : ''),
+    };
+  }
+  function normalizeWeb(v) { v = String(v || '').trim(); return !v || /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v.replace(/^\/+/, '')}`; }
+  function paintPreview() {
+    const d = draft();
+    $('ad-preview-card').innerHTML = SP.card(d);
+    $('ad-preview-sub').textContent = d.zips.length ? `for ${d.zips.slice(0, 4).join(', ')}${d.zips.length > 4 ? ` +${d.zips.length - 4}` : ''}` : 'across Houston';
+    $('ad-headline-count').textContent = `${$('ad-headline').value.length}/140`;
+    // the preview links work but must not navigate the CMS away
+    $('ad-preview-card').querySelectorAll('a').forEach((a) => { if (!a.target) a.target = '_blank'; });
+  }
+  ['ad-title', 'ad-category', 'ad-contact', 'ad-headline', 'ad-website', 'ad-phone', 'ad-email'].forEach((id) => $(id).addEventListener('input', paintPreview));
+  $('ad-zips').addEventListener('input', () => { paintZipChips(); paintPreview(); });
+  document.querySelectorAll('input[name="ad-fit"]').forEach((r) => r.addEventListener('change', paintPreview));
+
+  async function takeFile(file) {
+    if (!file) return;
+    const msg = $('ad-msg');
+    $('ad-file-label').textContent = `${file.name} — preparing…`;
+    try {
+      if (adPicture) URL.revokeObjectURL(adPicture.url);
+      adPicture = await preparePicture(file);
+      $('ad-file-label').textContent = `${file.name} · ${adPicture.from}${adPicture.from !== adPicture.to ? ` → resized to ${adPicture.to}` : ''} · ${Math.max(1, Math.round(adPicture.blob.size / 1024))} KB`;
+      msg.textContent = '';
+    } catch (err) {
+      // The browser cannot read it (e.g. HEIC in Chrome): let the server try if it is small enough.
+      if (file.size <= 4 * 1024 * 1024) {
+        adPicture = { blob: file, url: '', from: '', to: '' };
+        $('ad-file-label').textContent = `${file.name} — will be converted on upload (no preview)`;
+      } else {
+        adPicture = null;
+        $('ad-file-label').textContent = 'Click to browse or drag a picture here';
+        msg.className = 'err'; msg.textContent = 'This picture format cannot be read here. Save it as JPEG or PNG and try again.';
+      }
+    }
+    paintPreview();
+  }
+  $('ad-file').addEventListener('change', () => takeFile($('ad-file').files[0]));
+  const adDrop = $('ad-drop');
+  ['dragenter', 'dragover'].forEach((ev) => adDrop.addEventListener(ev, (e) => { e.preventDefault(); adDrop.classList.add('on'); }));
+  ['dragleave', 'drop'].forEach((ev) => adDrop.addEventListener(ev, (e) => { e.preventDefault(); adDrop.classList.remove('on'); }));
+  adDrop.addEventListener('drop', (e) => takeFile(e.dataTransfer.files[0]));
+
   function resetAdForm() {
     adEditing = null;
-    $('ad-form-title').textContent = 'Create New Ad Campaign';
+    if (adPicture && adPicture.url) URL.revokeObjectURL(adPicture.url);
+    adPicture = null;
+    $('ad-form-title').textContent = 'Create New Campaign';
     $('ad-create').textContent = 'Create Campaign';
-    $('ad-title').value = ''; $('ad-beneficiary').value = ''; $('ad-url').value = ''; $('ad-end').value = '';
-    $('ad-placement').value = 'corner'; paintSizeBox();
-    $('ad-file').value = ''; $('ad-file-label').textContent = 'Click to browse or drag file here';
-    $('ad-preview-wrap').classList.add('hidden'); $('ad-preview').innerHTML = '';
+    ['ad-title', 'ad-contact', 'ad-headline', 'ad-website', 'ad-phone', 'ad-email', 'ad-zips', 'ad-end', 'ad-beneficiary'].forEach((id) => { $(id).value = ''; });
+    $('ad-category').value = 'lender';
+    document.querySelector('input[name="ad-fit"][value="cover"]').checked = true;
+    $('ad-file').value = ''; $('ad-file-label').textContent = 'Click to browse or drag a picture here';
     $('ad-msg').textContent = '';
+    paintZipChips(); paintPreview();
   }
-  function closeAdForm() {
-    $('ad-form').classList.add('hidden'); $('ad-new').textContent = '＋ New Campaign';
-    resetAdForm();
-  }
+  function closeAdForm() { $('ad-form').classList.add('hidden'); $('ad-new').textContent = '＋ New Campaign'; resetAdForm(); }
   function openAdEdit(a) {
     resetAdForm();
     adEditing = a;
     $('ad-form-title').textContent = `Edit Campaign — ${a.title || 'Untitled'}`;
     $('ad-create').textContent = 'Save Changes';
-    $('ad-title').value = a.title || ''; $('ad-beneficiary').value = a.beneficiaryName || '';
-    $('ad-url').value = a.targetUrl || ''; $('ad-end').value = a.endDate || '';
-    $('ad-placement').value = a.placement || 'corner'; paintSizeBox();
-    $('ad-file-label').textContent = a.broken ? 'Click to browse or drag file here' : 'Keep the current image/video — or choose a new file to replace it';
-    if (!a.broken) {
-      const [w, h] = SIZE[a.placement] || SIZE.corner;
-      const prev = $('ad-preview');
-      prev.style.aspectRatio = `${w} / ${h}`; prev.style.maxWidth = w <= 200 ? '200px' : '100%'; prev.style.width = '100%';
-      prev.innerHTML = a.mediaType === 'video'
-        ? `<video src="${esc(a.mediaUrl)}" autoplay loop muted playsinline style="width:100%;height:100%;object-fit:cover"></video>`
-        : `<img src="${esc(a.mediaUrl)}" alt="" style="width:100%;height:100%;object-fit:cover"/>`;
-      $('ad-preview-wrap').classList.remove('hidden');
-    }
+    $('ad-title').value = a.title || ''; $('ad-category').value = a.category || 'other'; $('ad-contact').value = a.contactName || '';
+    $('ad-headline').value = a.headline || ''; $('ad-website').value = a.website || ''; $('ad-phone').value = a.phone || '';
+    $('ad-email').value = a.email || ''; $('ad-zips').value = (a.zips || []).join(', '); $('ad-end').value = a.endDate || '';
+    $('ad-beneficiary').value = a.beneficiaryName || '';
+    document.querySelector(`input[name="ad-fit"][value="${a.imageFit === 'contain' ? 'contain' : 'cover'}"]`).checked = true;
+    $('ad-file-label').textContent = a.broken ? 'Click to browse or drag a picture here' : 'Keep the current picture — or choose a new one to replace it';
+    paintZipChips(); paintPreview();
     $('ad-form').classList.remove('hidden'); $('ad-new').textContent = '✕ Cancel';
     $('ad-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('ad-title').focus({ preventScroll: true });
   }
-
   $('ad-new').addEventListener('click', () => {
     if (!$('ad-form').classList.contains('hidden')) { closeAdForm(); return; }
     resetAdForm();
@@ -2171,134 +2302,100 @@
   });
   $('ad-cancel').addEventListener('click', closeAdForm);
 
-  function toast(message, type = 'success') {
-    const el = document.createElement('div');
-    el.className = `toast-cms ${type}`;
-    el.textContent = message;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 3000);
-  }
-
-  const PLACE_OPTS = [
-    ['corner', 'Left of the map — 160 × 600 px'], ['top', 'Above the map — 1024 × 80 px'],
-    ['bottom', 'Below the map — 1024 × 80 px'], ['right', 'Right of the map — 160 × 600 px'],
-  ];
-  const isPhone = (v) => /^[+]?[\d\s().-]{7,}$/.test(String(v || '').trim());
-  const fmtDay = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
-
   function adBadge(a) {
-    if (a.broken) return ['broken', 'No media'];
+    if (a.broken) return ['broken', 'Needs a picture'];
     if (a.expired) return ['expired', 'Ended'];
     return a.status === 'active' ? ['active', 'Live'] : ['inactive', 'Paused'];
   }
   function adStateLine(a) {
-    if (a.broken) return 'This record has no image or video and is never shown. Delete it.';
-    if (a.expired) return `Ended ${fmtDay(a.endDate)} — not on the map. Clear or move the end date to show it again.`;
-    if (a.status !== 'active') return 'Paused — not on the map.';
-    return a.endDate ? `On the map now, until ${fmtDay(a.endDate)}.` : 'On the map now.';
+    if (a.broken) return 'No usable picture — edit it and add a photo or logo.';
+    if (a.expired) return `Ended ${fmtDay(a.endDate)} — not shown. Clear or move the end date to show it again.`;
+    if (a.status !== 'active') return 'Paused — not shown.';
+    const where = a.zips && a.zips.length ? `for ${a.zips.length} ZIP code${a.zips.length === 1 ? '' : 's'}` : 'in every area';
+    return `Shown ${where}${a.endDate ? `, until ${fmtDay(a.endDate)}` : ''}.`;
   }
-
   async function adAction(path, body, okText) {
     try {
       await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       toast(okText);
-    } catch (err) {
-      toast(String(err.message || err), 'error');
-    }
+    } catch (err) { toast(String(err.message || err), 'error'); }
     loadAds();
   }
 
   async function loadAds() {
     try {
-      const { ads = [] } = await api('/api/admin/ads');
+      const { ads = [], knownZips: kz = [] } = await api('/api/admin/ads');
+      knownZips = new Set(kz);
+      paintZipChips();
       const byId = new Map(ads.map((a) => [String(a.id || a._id), a]));
       $('ads-list').innerHTML = ads.length ? ads.map((a) => {
         const id = esc(a.id || a._id);
-        const [w, h] = SIZE[a.placement] || SIZE.corner;
-        const media = a.broken ? '<span class="nomedia">No image or video</span>'
-          : a.mediaType === 'video'
-            ? `<video src="${esc(a.mediaUrl)}" muted loop autoplay playsinline></video>`
-            : `<img src="${esc(a.mediaUrl)}" alt="${esc(a.title)}"/>`;
-        const link = a.targetUrl || '';
-        const href = isPhone(link) ? `sms:${link.replace(/[^\d+]/g, '')}` : link || '#';
         const [bcls, btxt] = adBadge(a);
-        return `<div class="ad-card" data-ad="${id}">
-          <div class="media">${media}<span class="badge ${bcls}">${btxt}</span></div>
-          <div class="body">
-            <div><h5>${esc(a.title) || '<span class="muted">Untitled</span>'}</h5>${a.beneficiaryName ? `<p class="muted" style="font-size:.78rem;margin:.15rem 0 0">Beneficiary: ${esc(a.beneficiaryName)}</p>` : ''}</div>
-            <a class="link" href="${esc(href)}" target="_blank" rel="noreferrer">🔗 ${esc(link) || 'No link provided'}</a>
-            <p class="state ${a.live ? 'live' : ''}">${adStateLine(a)}</p>
-            <div class="row2">
-              <div>
-                <span class="label">Placement</span>
-                <select data-place="${id}" ${a.broken ? 'disabled' : ''}>${PLACE_OPTS.map(([v, t]) => `<option value="${v}" ${(a.placement || 'corner') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
-              </div>
-              <div>
-                <span class="label">Show until</span>
-                <input type="date" data-end="${id}" value="${esc(a.endDate || '')}" ${a.broken ? 'disabled' : ''}/>
-              </div>
-            </div>
-            <p class="muted" style="font-size:.65rem;margin:0">Ideal size: <span class="purple">${w} × ${h} px</span></p>
-            <div class="foot">
-              ${a.broken ? '<span></span>' : `<button class="btn ${a.status === 'active' ? 'ghost' : 'emerald'}" data-toggle="${id}" data-to="${a.status === 'active' ? 'inactive' : 'active'}">${a.status === 'active' ? 'Pause' : 'Set Active'}</button>`}
-              <span style="display:flex;gap:.4rem">
-                <button class="btn ghost" data-aedit="${id}" title="Edit title, link, placement, dates or media">✎ Edit</button>
-                <button class="btn danger" data-adel="${id}" title="Delete campaign">🗑 Delete</button>
-              </span>
-            </div>
-          </div></div>`;
-      }).join('') : '<div class="card2" style="grid-column:1/-1;text-align:center;color:#6b7280">No advertising campaigns yet. Click “New Campaign” to create one.</div>';
+        return `<div class="sp-item" data-ad="${id}">
+          <div class="sp-item-head"><span class="badge ${bcls}">${btxt}</span>
+            <span class="muted" style="font-size:.7rem">${a.zips && a.zips.length ? esc(a.zips.slice(0, 6).join(', ')) + (a.zips.length > 6 ? ` +${a.zips.length - 6}` : '') : 'All of Houston'}</span></div>
+          ${SP.card(a)}
+          <p class="state ${a.live ? 'live' : ''}">${adStateLine(a)}</p>
+          ${a.beneficiaryName ? `<p class="muted" style="font-size:.7rem;margin:0">Billed to: ${esc(a.beneficiaryName)}</p>` : ''}
+          <div class="sp-item-foot">
+            <label class="sp-end"><span class="label" style="margin:0">Show until</span><input type="date" data-end="${id}" value="${esc(a.endDate || '')}" ${a.broken ? 'disabled' : ''}/></label>
+            <span style="display:flex;gap:.4rem;margin-left:auto">
+              ${a.broken ? '' : `<button class="btn ${a.status === 'active' ? 'ghost' : 'emerald'}" data-toggle="${id}" data-to="${a.status === 'active' ? 'inactive' : 'active'}">${a.status === 'active' ? 'Pause' : 'Set Active'}</button>`}
+              <button class="btn ghost" data-aedit="${id}">✎ Edit</button>
+              <button class="btn danger" data-adel="${id}" title="Delete campaign">🗑</button>
+            </span>
+          </div>
+        </div>`;
+      }).join('') : '<div class="card2" style="grid-column:1/-1;text-align:center;color:#6b7280">No sponsored professionals yet. Click “New Campaign” to add one.</div>';
+      // CMS previews: links open a new tab and never leave the CMS
+      $('ads-list').querySelectorAll('.pro-card a').forEach((x) => { x.target = '_blank'; });
 
       document.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => {
         b.disabled = true;
         adAction('/api/admin/ads/update', { id: b.dataset.toggle, status: b.dataset.to },
-          b.dataset.to === 'active' ? 'Campaign is live on the map.' : 'Campaign paused — removed from the map.');
+          b.dataset.to === 'active' ? 'Campaign is live.' : 'Campaign paused — no longer shown.');
       }));
-      document.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => {
-        const a = byId.get(b.dataset.aedit); if (a) openAdEdit(a);
-      }));
+      document.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => { const a = byId.get(b.dataset.aedit); if (a) openAdEdit(a); }));
       document.querySelectorAll('[data-adel]').forEach((b) => b.addEventListener('click', () => {
-        if (!confirm('Delete this campaign? It is removed from the map and cannot be restored.')) return;
+        if (!confirm('Delete this campaign? It stops showing at once and cannot be restored.')) return;
         b.disabled = true;
         adAction('/api/admin/ads/delete', { id: b.dataset.adel }, 'Campaign deleted.');
-      }));
-      document.querySelectorAll('[data-place]').forEach((sel) => sel.addEventListener('change', () => {
-        adAction('/api/admin/ads/update', { id: sel.dataset.place, placement: sel.value }, 'Placement updated.');
       }));
       document.querySelectorAll('[data-end]').forEach((inp) => inp.addEventListener('change', () => {
         adAction('/api/admin/ads/update', { id: inp.dataset.end, endDate: inp.value }, inp.value ? `Shown until ${fmtDay(inp.value)}.` : 'End date cleared.');
       }));
     } catch (err) { $('ads-list').innerHTML = `<span class="err" style="font-size:.75rem">${esc(err.message)}</span>`; }
   }
+  function paintSizeBox() { paintPreview(); }   // kept for the view switcher
 
   $('ad-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const msg = $('ad-msg');
-    const file = $('ad-file').files[0];
+    const d = draft();
     const editing = adEditing;
-    if (!$('ad-title').value.trim()) { msg.className = 'err'; msg.textContent = 'Give the campaign a title.'; return; }
-    if (!file && (!editing || editing.broken)) { msg.className = 'err'; msg.textContent = 'Choose an image or video.'; return; }
-    if (file && file.size > 20 * 1024 * 1024) { msg.className = 'err'; msg.textContent = 'The file is over 20 MB.'; return; }
-    msg.className = 'warn'; msg.textContent = file ? 'Uploading…' : 'Saving…';
+    const fail = (t) => { msg.className = 'err'; msg.textContent = t; };
+    if (!d.title) return fail('Enter the business or professional’s name.');
+    if (!d.website && !d.phone && !d.email) return fail('Add at least one way to reach them: website, phone or email.');
+    if (paintZipChips().bad.length) return fail('Fix the ZIP codes that are not on the map.');
+    if (!adPicture && (!editing || editing.broken)) return fail('Add a photo or logo.');
+    msg.className = 'warn'; msg.textContent = adPicture ? 'Uploading…' : 'Saving…';
     $('ad-create').disabled = true;
     try {
       const fd = new FormData();
       if (editing) fd.append('id', editing.id || editing._id);
-      fd.append('title', $('ad-title').value);
-      fd.append('beneficiaryName', $('ad-beneficiary').value);
-      fd.append('targetUrl', $('ad-url').value);
-      fd.append('placement', $('ad-placement').value);
-      fd.append('endDate', $('ad-end').value);
-      if (file) fd.append('media', file);
+      fd.append('title', d.title); fd.append('category', d.category); fd.append('contactName', d.contactName);
+      fd.append('headline', d.headline); fd.append('website', $('ad-website').value); fd.append('phone', d.phone);
+      fd.append('email', d.email); fd.append('zips', d.zips.join(',')); fd.append('imageFit', d.imageFit);
+      fd.append('endDate', $('ad-end').value); fd.append('beneficiaryName', $('ad-beneficiary').value);
+      if (adPicture) fd.append('media', adPicture.blob, adPicture.blob.name || 'picture.webp');
       const saved = await api(editing ? '/api/admin/ads/edit' : '/api/admin/ads', { method: 'POST', body: fd });
-      toast(editing
-        ? (saved.live ? 'Changes saved — the map shows them on its next load.' : 'Changes saved.')
-        : 'Campaign created — it is live on the map.');
+      toast(editing ? 'Changes saved — visitors see them on their next report.' : (saved.live ? 'Campaign created — it is live.' : 'Campaign created.'));
       closeAdForm();
       loadAds();
-    } catch (err) { msg.className = 'err'; msg.textContent = String(err.message || err); }
+    } catch (err) { fail(String(err.message || err)); }
     $('ad-create').disabled = false;
   });
+  resetAdForm();
 
   // ── users ─────────────────────────────────────────────────────────────────
   $('ic-users').innerHTML = ICONS.users;
@@ -2406,6 +2503,37 @@
     }));
   }
 
+  // ── administrators ────────────────────────────────────────────────────────
+  async function loadAdmins() {
+    try {
+      const { admins = [] } = await api('/api/admin/admins');
+      const me = state.email.toLowerCase();
+      $('admins-list').innerHTML = admins.map((a) => `<li>
+        <span>${esc(a.email)}${a.permanent ? '<span class="tag">Owner</span>' : ''}${a.email === me ? '<span class="tag you">You</span>' : ''}</span>
+        ${a.permanent || a.email === me ? '' : `<button class="btn danger-ghost" data-admin-rm="${esc(a.email)}">Remove</button>`}
+      </li>`).join('');
+      document.querySelectorAll('[data-admin-rm]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm(`Remove admin access for ${b.dataset.adminRm}? They are signed out of the CMS on their next action.`)) return;
+        try {
+          await api('/api/admin/admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'remove', email: b.dataset.adminRm }) });
+          toast('Admin removed.');
+        } catch (err) { toast(err.message, 'error'); }
+        loadAdmins();
+      }));
+    } catch (err) { $('admins-list').innerHTML = `<li class="err">${esc(err.message)}</li>`; }
+  }
+  $('admin-add').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = $('admin-email').value.trim();
+    if (!email) return;
+    try {
+      await api('/api/admin/admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', email }) });
+      $('admin-email').value = '';
+      toast(`${email} can now open the CMS.`);
+    } catch (err) { toast(err.message, 'error'); }
+    loadAdmins();
+  });
+
   async function loadCompanies() {
     try {
       const { companies = [] } = await api('/api/admin/companies');
@@ -2418,11 +2546,12 @@
 
   async function loadMyCompany() {
     try {
-      const { company } = await api('/api/admin/my-company');
+      const { company, canManage = false } = await api('/api/admin/my-company');
       $('companies-list').innerHTML = company
-        ? companyCard(company, true, true)
+        ? companyCard(company, canManage, true)
+          + (canManage ? '' : '<p class="muted" style="font-size:.75rem;margin:.6rem 0 0">Only the company owner can add or remove seats.</p>')
         : '<div class="card2" style="text-align:center;color:#6b7280">Your company record could not be loaded.</div>';
-      bindCompanyActions(company ? [company] : [], loadMyCompany, true);
+      bindCompanyActions(company ? [company] : [], loadMyCompany, canManage);
     } catch (err) { $('companies-list').innerHTML = `<span class="err">${err.message}</span>`; }
   }
 

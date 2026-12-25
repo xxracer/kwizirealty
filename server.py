@@ -1059,8 +1059,24 @@ def admin_collection(request: Request, name: str = "users"):
 @app.get("/api/me")
 def api_me(request: Request):
     """The effective account for this browser (free when not signed in)."""
-    info = accounts.verify_id_token(request.headers.get("authorization"))
-    return JSONResponse(accounts.resolve_account((info or {}).get("email")))
+    return JSONResponse(accounts.account_for_token(request.headers.get("authorization")))
+
+
+@app.get("/api/admin/admins")
+def admin_admins_list(request: Request):
+    """Who can open the CMS: owners (Vercel, permanent) and CMS-added admins."""
+    admin.verify_admin(request.headers.get("authorization"))
+    return JSONResponse({"admins": accounts.list_admins()})
+
+
+@app.post("/api/admin/admins")
+async def admin_admins_change(request: Request):
+    me = admin.verify_admin(request.headers.get("authorization"))
+    body = await request.json()
+    email = str(body.get("email") or "")
+    if body.get("action") == "remove":
+        return JSONResponse({"admins": accounts.remove_admin(email, by=me)})
+    return JSONResponse({"admins": accounts.add_admin(email)})
 
 
 @app.get("/api/admin/gate")
@@ -1110,16 +1126,16 @@ async def admin_user_delete(request: Request):
 
 @app.get("/api/admin/my-company")
 def admin_my_company(request: Request):
-    """An Enterprise account's own company (to manage its seats)."""
-    info = accounts.verify_id_token(request.headers.get("authorization"))
-    acct = accounts.resolve_account((info or {}).get("email"))
+    """An Enterprise account's own company. Only its owner may change the seats."""
+    acct = accounts.account_for_token(request.headers.get("authorization"))
     if acct.get("plan") != "enterprise" or not acct.get("company"):
         raise HTTPException(status_code=403, detail="Enterprise account required")
     company = next(
         (c for c in accounts.list_companies() if c.get("_id") == acct["company"]["id"]),
         None,
     )
-    return JSONResponse({"company": company, "account": acct})
+    can_manage = bool(company) and (company.get("ownerEmail") or "").lower() == (acct.get("email") or "")
+    return JSONResponse({"company": company, "account": acct, "canManage": can_manage})
 
 
 @app.get("/api/admin/companies")
@@ -1141,8 +1157,8 @@ async def admin_company_create(request: Request):
 
 @app.post("/api/admin/companies/employee-add")
 async def admin_company_add_employee(request: Request):
-    _admin_or_enterprise(request)
     body = await request.json()
+    _admin_or_enterprise(request, str(body.get("companyId") or ""))
     return JSONResponse(accounts.add_employee(
         str(body.get("companyId") or ""), str(body.get("email") or "")
     ))
@@ -1150,8 +1166,8 @@ async def admin_company_add_employee(request: Request):
 
 @app.post("/api/admin/companies/employee-remove")
 async def admin_company_remove_employee(request: Request):
-    _admin_or_enterprise(request)
     body = await request.json()
+    _admin_or_enterprise(request, str(body.get("companyId") or ""))
     return JSONResponse(accounts.remove_employee(
         str(body.get("companyId") or ""), str(body.get("email") or "")
     ))
@@ -1175,28 +1191,49 @@ async def admin_company_subscription(request: Request):
     ))
 
 
-def _admin_or_enterprise(request: Request) -> dict:
-    """Admins manage everyone; an Enterprise account manages its own seats."""
+def _admin_or_enterprise(request: Request, company_id: str) -> dict:
+    """Admins manage every company; otherwise only the owner of an Enterprise
+    company may change that company's seats (never another company's)."""
     auth = request.headers.get("authorization")
     try:
         admin.verify_admin(auth)
         return {"role": "admin"}
-    except Exception:  # noqa: BLE001
-        info = accounts.verify_id_token(auth)
-        acct = accounts.resolve_account((info or {}).get("email"))
-        if acct.get("plan") != "enterprise" or not acct.get("company"):
-            raise HTTPException(status_code=403, detail="Enterprise account required") from None
-        return acct
+    except HTTPException:
+        pass
+    acct = accounts.account_for_token(auth)
+    if acct.get("plan") != "enterprise" or not acct.get("company"):
+        raise HTTPException(status_code=403, detail="Enterprise account required")
+    if acct["company"].get("id") != company_id:
+        raise HTTPException(status_code=403, detail="You can only manage your own company")
+    company = next((c for c in accounts.list_companies() if c.get("_id") == company_id), None)
+    if not company or (company.get("ownerEmail") or "").lower() != (acct.get("email") or ""):
+        raise HTTPException(status_code=403, detail="Only the company owner can change its seats")
+    return acct
 
 
-# ── ads ─────────────────────────────────────────────────────────────────────
+# ── ads (sponsored local professionals) ─────────────────────────────────────
+
+# Vercel refuses request bodies over ~4.5 MB; the CMS shrinks pictures in the
+# browser first, so this limit only stops a stray huge upload.
+AD_UPLOAD_MAX = 15 * 1024 * 1024
+
 
 @app.get("/api/ads")
-def api_ads():
-    """Campaigns live now — the map page renders them by placement. Never
-    cached, so a deactivated or deleted banner is gone on the next page load."""
+def api_ads(request: Request):
+    """Sponsored professionals for the selected areas: the campaigns serving
+    one of their ZIP codes, plus Houston-wide ones. Never cached, so a paused
+    or deleted campaign is gone on the next report."""
+    q = request.query_params
+    boundary = q.get("boundary") or ""
+    zips: list[str] = []
+    try:
+        ids = _selected_from_query(q)
+        if boundary in engine.RS_BOUNDARIES and ids:
+            zips = engine.zips_for_selection(boundary, engine.valid_poly_ids(boundary, ids[:400]))
+    except Exception as exc:  # noqa: BLE001 - sponsors are optional; never break the report
+        print(f"[ads] zip lookup failed: {exc}")
     return JSONResponse(
-        {"ads": ads.list_ads(active_only=True)},
+        {"zips": zips, "ads": ads.ads_for_zips(zips)},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -1206,83 +1243,47 @@ def admin_ads_list(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
     return JSONResponse({
         "ads": ads.list_ads(),
-        "placements": ads.PLACEMENTS,
-        "recommended": {k: list(v) for k, v in ads.RECOMMENDED.items()},
+        "categories": ads.CATEGORIES,
+        "knownZips": ads.known_zips(),
     })
+
+
+async def _ad_form(request: Request) -> tuple[dict, bytes | None]:
+    form = await request.form()
+    media = form.get("media")
+    content = None
+    if media is not None and getattr(media, "filename", ""):
+        content = await media.read()
+        if len(content) > AD_UPLOAD_MAX:
+            raise HTTPException(status_code=400, detail="The picture is too large to upload")
+    fields = {k: form.get(k) for k in ("id", "title", "category", "headline", "contactName", "phone",
+                                       "email", "website", "zips", "beneficiaryName", "endDate", "imageFit")}
+    return {k: (str(v) if v is not None else "") for k, v in fields.items()}, content
 
 
 @app.post("/api/admin/ads")
 async def admin_ad_create(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
-    form = await request.form()
-    media = form.get("media")
-    if media is None:
-        return JSONResponse({"error": "Attach an image or video"}, status_code=400)
-    content = await media.read()
-    if len(content) > 100 * 1024 * 1024:
-        return JSONResponse({"error": "Media too large (100 MB max)"}, status_code=400)
-    return JSONResponse(ads.create_ad(
-        title=str(form.get("title") or ""),
-        target_url=str(form.get("targetUrl") or ""),
-        placement=str(form.get("placement") or "corner"),
-        content=content,
-        filename=media.filename or "ad.bin",
-        content_type=media.content_type or "",
-        beneficiary=str(form.get("beneficiaryName") or ""),
-        end_date=str(form.get("endDate") or ""),
-    ))
-
-
-@app.post("/api/admin/ads/status")
-async def admin_ad_status(request: Request):
-    admin.verify_admin(request.headers.get("authorization"))
-    body = await request.json()
-    ads.set_status(str(body.get("id") or ""), str(body.get("status") or "active"))
-    return JSONResponse({"ok": True})
-
-
-@app.post("/api/admin/ads/placement")
-async def admin_ad_placement(request: Request):
-    admin.verify_admin(request.headers.get("authorization"))
-    body = await request.json()
-    ads.set_placement(str(body.get("id") or ""), str(body.get("placement") or "corner"))
-    return JSONResponse({"ok": True})
+    form, content = await _ad_form(request)
+    return JSONResponse(ads.create_ad(form, content))
 
 
 @app.post("/api/admin/ads/edit")
 async def admin_ad_edit(request: Request):
-    """Edit a campaign's details; an attached file replaces its image/video."""
+    """Edit a campaign; an attached picture replaces the current one."""
     admin.verify_admin(request.headers.get("authorization"))
-    form = await request.form()
-    media = form.get("media")
-    content, filename, ctype = None, "", ""
-    if media is not None and getattr(media, "filename", ""):
-        content = await media.read()
-        if len(content) > 100 * 1024 * 1024:
-            return JSONResponse({"error": "Media too large (100 MB max)"}, status_code=400)
-        filename, ctype = media.filename or "ad.bin", media.content_type or ""
-    return JSONResponse(ads.edit_ad(
-        str(form.get("id") or ""),
-        title=str(form.get("title") or ""),
-        target_url=str(form.get("targetUrl") or ""),
-        beneficiary=str(form.get("beneficiaryName") or ""),
-        placement=str(form.get("placement") or "corner"),
-        end_date=str(form.get("endDate") or ""),
-        content=content or None,
-        filename=filename,
-        content_type=ctype,
-    ))
+    form, content = await _ad_form(request)
+    return JSONResponse(ads.edit_ad(form["id"], form, content))
 
 
 @app.post("/api/admin/ads/update")
 async def admin_ad_update(request: Request):
-    """Change status, placement and/or end date of an existing campaign."""
+    """Pause / resume a campaign or change its end date."""
     admin.verify_admin(request.headers.get("authorization"))
     body = await request.json()
     ads.update_ad(
         str(body.get("id") or ""),
         status=body.get("status"),
-        placement=body.get("placement"),
         end_date=body.get("endDate"),
     )
     return JSONResponse({"ok": True})
