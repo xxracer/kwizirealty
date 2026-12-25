@@ -190,6 +190,8 @@
   .sp-layout { display: grid; gap: 1.25rem; }
   @media (min-width: 1100px) { .sp-layout { grid-template-columns: 1.2fr 1fr; align-items: start; } .sp-preview { position: sticky; top: 1rem; } }
   .sp-preview .pros { margin: .35rem 0 0; }
+  .sp-preview-card { display: flex; max-width: 520px; container-type: inline-size; }   /* the width of one banner on the map */
+  .sp-item .pros { container-type: inline-size; } .sp-item .pros > .pro-card { display: flex; }
   .fit-choice { display: flex; gap: 1.2rem; flex-wrap: wrap; margin-top: .55rem; font-size: .78rem; }
   .fit-choice label { display: inline-flex; align-items: center; gap: .35rem; cursor: pointer; }
   .zip-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
@@ -202,6 +204,18 @@
   .sp-item .badge.expired { background: #92400e; color: #fde68a; } .sp-item .badge.broken { background: #7f1d1d; color: #fecaca; }
   .sp-item .state { font-size: .72rem; color: #9ca3af; margin: 0; } .sp-item .state.live { color: #34d399; }
   .sp-item-foot { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; padding-top: .6rem; border-top: 1px solid var(--border); }
+  .theme-pick { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .3rem; }
+  .theme-pick label { cursor: pointer; }
+  .theme-pick input { position: absolute; opacity: 0; pointer-events: none; }
+  .theme-pick .sw { display: inline-grid; place-items: center; width: 34px; height: 26px; border-radius: .45rem; border: 2px solid transparent;
+    background: linear-gradient(120deg, var(--bg1), var(--bg2)); font-size: .66rem; font-weight: 700; color: #e5e7eb; }
+  .theme-pick .sw.auto { width: auto; padding: 0 .6rem; background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.15); }
+  .theme-pick input:checked + .sw { border-color: #fff; box-shadow: 0 0 0 2px rgba(59,130,246,.7); }
+  .theme-pick input:focus-visible + .sw { outline: 2px solid #60a5fa; outline-offset: 2px; }
+  .theme-pick .sw.theme-blue { --bg1: #172554; --bg2: #1d4ed8; } .theme-pick .sw.theme-emerald { --bg1: #022c22; --bg2: #047857; }
+  .theme-pick .sw.theme-amber { --bg1: #451a03; --bg2: #b45309; } .theme-pick .sw.theme-plum { --bg1: #2e1065; --bg2: #7c3aed; }
+  .theme-pick .sw.theme-crimson { --bg1: #450a0a; --bg2: #b91c1c; } .theme-pick .sw.theme-teal { --bg1: #042f2e; --bg2: #0f766e; }
+  .theme-pick .sw.theme-slate { --bg1: #0f172a; --bg2: #475569; }
   .sp-check { display: flex; gap: .55rem; align-items: flex-start; margin-top: .7rem; font-size: .78rem; line-height: 1.4; cursor: pointer; }
   .sp-check input { margin-top: .2rem; }
   .sp-end { display: flex; align-items: center; gap: .4rem; } .sp-end input { width: auto; color-scheme: dark; }
@@ -865,14 +879,27 @@
                     <label><input type="radio" name="ad-fit" value="contain"/> Logo <span class="muted">(fits on a light background)</span></label>
                   </div>
                 </div>
+                <div style="grid-column:1/-1">
+                  <span class="label">Banner color</span>
+                  <div class="theme-pick" id="ad-theme" role="radiogroup" aria-label="Banner color">
+                    <label title="By category: lenders blue, insurance emerald, agents amber, home services plum"><input type="radio" name="ad-theme" value="auto" checked/><span class="sw auto">Auto</span></label>
+                    <label title="Ocean blue"><input type="radio" name="ad-theme" value="blue"/><span class="sw theme-blue"></span></label>
+                    <label title="Emerald"><input type="radio" name="ad-theme" value="emerald"/><span class="sw theme-emerald"></span></label>
+                    <label title="Amber"><input type="radio" name="ad-theme" value="amber"/><span class="sw theme-amber"></span></label>
+                    <label title="Plum"><input type="radio" name="ad-theme" value="plum"/><span class="sw theme-plum"></span></label>
+                    <label title="Crimson"><input type="radio" name="ad-theme" value="crimson"/><span class="sw theme-crimson"></span></label>
+                    <label title="Teal"><input type="radio" name="ad-theme" value="teal"/><span class="sw theme-teal"></span></label>
+                    <label title="Slate"><input type="radio" name="ad-theme" value="slate"/><span class="sw theme-slate"></span></label>
+                  </div>
+                </div>
                 <div style="grid-column:1/-1"><span class="label">Billed to (internal, never shown)</span><input id="ad-beneficiary" type="text" maxlength="120" placeholder="e.g. invoice contact or contract number"/></div>
               </div>
             </div>
             <aside class="sp-preview">
               <span class="label">Preview — as visitors see it above the map</span>
-              <div class="pros row"><div class="pros-head"><span class="pros-title">Local professionals</span><span class="pros-sub" id="ad-preview-sub">across Houston</span><span class="pros-tag">Sponsored</span></div>
-                <div id="ad-preview-card"></div></div>
-              <p class="muted" style="font-size:.7rem;margin:.5rem 0 0;line-height:1.5">The strip above the map shows one card per category for the selected areas (up to three). Several campaigns in the same category and area take turns every 9 seconds.</p>
+              <div class="pros"><div class="pros-head"><span class="pros-title">Local professionals</span><span class="pros-sub" id="ad-preview-sub">across Houston</span><span class="pros-tag">Sponsored</span></div>
+                <div class="sp-preview-card" id="ad-preview-card"></div></div>
+              <p class="muted" style="font-size:.7rem;margin:.5rem 0 0;line-height:1.5">Two banners show side by side above the map (one on phones). With more campaigns for the selected areas, the row slides one banner to the left every 9 seconds — area sponsors first, then Houston-wide ones.</p>
             </aside>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:.5rem;padding-top:1rem;margin-top:1rem;border-top:1px solid var(--border)">
@@ -2225,13 +2252,14 @@
       email: $('ad-email').value.trim(), zips: zipTokens($('ad-zips').value),
       imageFit: document.querySelector('input[name="ad-fit"]:checked').value,
       showAlways: $('ad-always').checked,
+      theme: document.querySelector('input[name="ad-theme"]:checked').value,
       mediaUrl: adPicture ? adPicture.url : (adEditing && !adEditing.broken ? adEditing.mediaUrl : ''),
     };
   }
   function normalizeWeb(v) { v = String(v || '').trim(); return !v || /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : `https://${v.replace(/^\/+/, '')}`; }
   function paintPreview() {
     const d = draft();
-    $('ad-preview-card').innerHTML = SP.card(d, { row: true });
+    $('ad-preview-card').innerHTML = SP.card(d);
     $('ad-preview-sub').textContent = d.zips.length ? `for ${d.zips.slice(0, 4).join(', ')}${d.zips.length > 4 ? ` +${d.zips.length - 4}` : ''}` : 'across Houston';
     $('ad-headline-count').textContent = `${$('ad-headline').value.length}/140`;
     // the preview links work but must not navigate the CMS away
@@ -2241,6 +2269,7 @@
   $('ad-zips').addEventListener('input', () => { paintZipChips(); paintPreview(); });
   document.querySelectorAll('input[name="ad-fit"]').forEach((r) => r.addEventListener('change', paintPreview));
   $('ad-always').addEventListener('change', paintPreview);
+  document.querySelectorAll('input[name="ad-theme"]').forEach((r) => r.addEventListener('change', paintPreview));
 
   async function takeFile(file) {
     if (!file) return;
@@ -2280,6 +2309,7 @@
     $('ad-category').value = 'lender';
     $('ad-always').checked = false;
     document.querySelector('input[name="ad-fit"][value="cover"]').checked = true;
+    document.querySelector('input[name="ad-theme"][value="auto"]').checked = true;
     $('ad-file').value = ''; $('ad-file-label').textContent = 'Click to browse or drag a picture here';
     $('ad-msg').textContent = '';
     paintZipChips(); paintPreview();
@@ -2295,6 +2325,7 @@
     $('ad-email').value = a.email || ''; $('ad-zips').value = (a.zips || []).join(', '); $('ad-end').value = a.endDate || '';
     $('ad-beneficiary').value = a.beneficiaryName || '';
     $('ad-always').checked = !!a.showAlways;
+    (document.querySelector(`input[name="ad-theme"][value="${a.theme || 'auto'}"]`) || document.querySelector('input[name="ad-theme"][value="auto"]')).checked = true;
     document.querySelector(`input[name="ad-fit"][value="${a.imageFit === 'contain' ? 'contain' : 'cover'}"]`).checked = true;
     $('ad-file-label').textContent = a.broken ? 'Click to browse or drag a picture here' : 'Keep the current picture — or choose a new one to replace it';
     paintZipChips(); paintPreview();
@@ -2341,7 +2372,7 @@
         return `<div class="sp-item" data-ad="${id}">
           <div class="sp-item-head"><span class="badge ${bcls}">${btxt}</span>
             <span class="muted" style="font-size:.7rem">${a.zips && a.zips.length ? esc(a.zips.slice(0, 6).join(', ')) + (a.zips.length > 6 ? ` +${a.zips.length - 6}` : '') : 'All of Houston'}</span></div>
-          <div class="pros row" style="padding:.4rem">${SP.card(a, { row: true })}</div>
+          <div class="pros" style="padding:.4rem">${SP.card(a)}</div>
           <p class="state ${a.live ? 'live' : ''}">${adStateLine(a)}</p>
           ${a.beneficiaryName ? `<p class="muted" style="font-size:.7rem;margin:0">Billed to: ${esc(a.beneficiaryName)}</p>` : ''}
           <div class="sp-item-foot">
@@ -2395,6 +2426,7 @@
       fd.append('email', d.email); fd.append('zips', d.zips.join(',')); fd.append('imageFit', d.imageFit);
       fd.append('endDate', $('ad-end').value); fd.append('beneficiaryName', $('ad-beneficiary').value);
       fd.append('showAlways', $('ad-always').checked ? '1' : '');
+      fd.append('theme', d.theme);
       if (adPicture) fd.append('media', adPicture.blob, adPicture.blob.name || 'picture.webp');
       const saved = await api(editing ? '/api/admin/ads/edit' : '/api/admin/ads', { method: 'POST', body: fd });
       toast(editing ? 'Changes saved — visitors see them on their next report.' : (saved.live ? 'Campaign created — it is live.' : 'Campaign created.'));

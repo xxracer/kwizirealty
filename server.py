@@ -1258,7 +1258,7 @@ async def _ad_form(request: Request) -> tuple[dict, bytes | None]:
         if len(content) > AD_UPLOAD_MAX:
             raise HTTPException(status_code=400, detail="The picture is too large to upload")
     fields = {k: form.get(k) for k in ("id", "title", "category", "headline", "contactName", "phone",
-                                       "email", "website", "zips", "beneficiaryName", "endDate", "imageFit", "showAlways")}
+                                       "email", "website", "zips", "beneficiaryName", "endDate", "imageFit", "showAlways", "theme")}
     return {k: (str(v) if v is not None else "") for k, v in fields.items()}, content
 
 
