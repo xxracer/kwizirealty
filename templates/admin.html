@@ -897,7 +897,7 @@
             </div>
             <aside class="sp-preview">
               <span class="label">Preview — as visitors see it above the map</span>
-              <div class="pros"><div class="pros-head"><span class="pros-title">Local professionals</span><span class="pros-sub" id="ad-preview-sub">across Houston</span><span class="pros-tag">Sponsored</span></div>
+              <div class="pros"><div class="pros-head"><span class="pros-title">Local professionals</span><span class="pros-tag">Sponsored</span></div>
                 <div class="sp-preview-card" id="ad-preview-card"></div></div>
               <p class="muted" style="font-size:.7rem;margin:.5rem 0 0;line-height:1.5">Two banners show side by side above the map (one on phones). With more campaigns for the selected areas, the row slides one banner to the left every 9 seconds — area sponsors first, then Houston-wide ones.</p>
             </aside>
@@ -2260,7 +2260,6 @@
   function paintPreview() {
     const d = draft();
     $('ad-preview-card').innerHTML = SP.card(d);
-    $('ad-preview-sub').textContent = d.zips.length ? `for ${d.zips.slice(0, 4).join(', ')}${d.zips.length > 4 ? ` +${d.zips.length - 4}` : ''}` : 'across Houston';
     $('ad-headline-count').textContent = `${$('ad-headline').value.length}/140`;
     // the preview links work but must not navigate the CMS away
     $('ad-preview-card').querySelectorAll('a').forEach((a) => { if (!a.target) a.target = '_blank'; });

@@ -50,8 +50,9 @@ MAX_TITLE, MAX_HEADLINE = 80, 140
 # screens), so 640 px on the long side is plenty.
 IMAGE_MAX_SIDE = 640
 IMAGE_MAX_PIXELS = 60_000_000          # refuse decompression bombs
+# What visitors receive. The ZIPs a sponsor buys stay private (used only for matching).
 PUBLIC_FIELDS = ("id", "title", "category", "categoryLabel", "headline", "contactName", "phone",
-                 "email", "website", "zips", "mediaUrl", "imageFit", "theme")
+                 "email", "website", "mediaUrl", "imageFit", "theme")
 
 
 def _today() -> str:
@@ -168,12 +169,9 @@ def ads_for_zips(zips: list[str], selected: bool = True) -> list[dict]:
                 continue
         elif ad["zips"] and not (want & set(ad["zips"])):
             continue
-        pub = {k: ad.get(k) for k in PUBLIC_FIELDS}
-        pub["match"] = "area" if ad["zips"] else "houston"
-        pub["servesSelected"] = sorted(want & set(ad["zips"]))
-        out.append(pub)
-    out.sort(key=lambda a: (a["match"] != "area", CATEGORY_ORDER.index(a["category"])))   # area sponsors first
-    return out
+        out.append(ad)
+    out.sort(key=lambda a: (not a["zips"], CATEGORY_ORDER.index(a["category"])))   # area sponsors first
+    return [{k: ad.get(k) for k in PUBLIC_FIELDS} for ad in out]
 
 
 def _require(ad_id: str) -> None:
