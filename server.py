@@ -72,6 +72,41 @@ if os.path.isdir(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+# ── warm-up ──────────────────────────────────────────────────────────────────
+# The first map request after a restart paid ~1.4 s for connecting, reading
+# the boundary file and the first aggregate. Do that work at startup, in the
+# background, for the view every visitor opens first.
+
+def _default_view_query() -> dict:
+    """The query string the map page sends on first load (map.js filterQuery)."""
+    q = {}
+    for k, v in DEFAULT_FILTERS.items():
+        if isinstance(v, list):
+            if v:
+                q[k] = "|".join(str(x) for x in v)
+        elif v is not None and v != "":
+            q[k] = str(v)
+    q["period"] = DEFAULT_PERIOD
+    return q
+
+
+def _warm_up() -> None:
+    t0 = time.time()
+    try:
+        _geo_body(DEFAULT_BOUNDARY)
+        filters = _filters_from_query(_default_view_query())
+        engine.aggregate_by_poly(DEFAULT_METRIC, DEFAULT_BOUNDARY, filters, DEFAULT_PERIOD)
+        print(f"[warm-up] default map view ready in {time.time() - t0:.1f}s", flush=True)
+    except Exception as exc:  # noqa: BLE001 - a failed warm-up only costs speed
+        print(f"[warm-up] skipped: {exc}", flush=True)
+
+
+@app.on_event("startup")
+def _start_warm_up() -> None:
+    import threading
+    threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
+
+
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 def _filters_from_query(q) -> dict:
@@ -237,6 +272,24 @@ def api_map(
 _geo_bytes: dict[str, tuple[int, bytes, str]] = {}
 
 
+def _geo_body(boundary: str) -> tuple[bytes, str]:
+    """(gzipped GeoJSON, content hash) for a boundary, built once per payload.
+
+    Keyed on the payload object: after an admin upload the engine rebuilds
+    it, and the poly_ids the browser holds must match the new geometry.
+    """
+    import gzip as _gzip
+    import hashlib as _hashlib
+
+    raw = engine.geojson_payload(boundary)
+    hit = _geo_bytes.get(boundary)
+    if hit is None or hit[0] != id(raw):
+        body = _gzip.compress(json.dumps(raw, separators=(",", ":")).encode("utf-8"), 6)
+        hit = (id(raw), body, _hashlib.sha1(body).hexdigest()[:20])
+        _geo_bytes[boundary] = hit
+    return hit[1], hit[2]
+
+
 @app.get("/api/geojson")
 def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
     """The polygons — the map draws them client-side.
@@ -247,16 +300,7 @@ def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
     import gzip as _gzip
 
     boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
-    raw = engine.geojson_payload(boundary)
-    # Keyed on the payload object: after an admin upload the engine rebuilds
-    # it, and the poly_ids the browser holds must match the new geometry.
-    hit = _geo_bytes.get(boundary)
-    if hit is None or hit[0] != id(raw):
-        import hashlib as _hashlib
-        body = _gzip.compress(json.dumps(raw, separators=(",", ":")).encode("utf-8"), 6)
-        hit = (id(raw), body, _hashlib.sha1(body).hexdigest()[:20])
-        _geo_bytes[boundary] = hit
-    body, digest = hit[1], hit[2]
+    body, digest = _geo_body(boundary)
     gz = "gzip" in (request.headers.get("accept-encoding") or "")
     # The browser keeps the geometry and revalidates on each visit: an
     # unchanged boundary costs a 304, not a multi-MB download. The tag

@@ -1,0 +1,167 @@
+/* RESDOGS day / night themes.
+ *
+ * Night is the original look: every variable below defaults to the colour the
+ * stylesheet used before it was themed. Day is html[data-theme="day"].
+ * The choice lives in localStorage("resdogs-theme") — see theme.js.
+ */
+:root {
+  /* rgb triplets for translucent overlays: rgb(var(--ink) / .06) */
+  --ink: 255 255 255;
+  --glass: 8 10 14;
+  /* text */
+  --fg-strong: #fff;
+  --fg-strong2: #f3f4f6;
+  --fg: #e5e7eb;
+  --fg-b: #e2e8f0;
+  --fg-2: #d1d5db;
+  --fg-2b: #cbd5e1;
+  --fg-muted: #9ca3af;
+  --t-blue-300: #93c5fd;
+  --t-blue-400: #60a5fa;
+  --t-green: #34d399;
+  --t-green-300: #6ee7b7;
+  --t-amber: #fbbf24;
+  --t-amber-300: #fcd34d;
+  --t-rose: #fb7185;
+  --t-cyan: #22d3ee;
+  --t-cyan-300: #67e8f9;
+  --t-purple: #c084fc;
+  --t-purple-300: #d8b4fe;
+  --t-red-300: #fca5a5;
+  /* surfaces */
+  --s-0a0c10: #0a0c10;
+  --s-0b0e14: #0b0e14;
+  --s-0b1220: #0b1220;
+  --s-0d1117: #0d1117;
+  --s-0f172a: #0f172a;
+  --s-10141d: #10141d;
+  --s-111827: #111827;
+  --s-121620: #121620;
+  --s-161a24: #161a24;
+  --s-161b26: #161b26;
+  --s-1a1f2b: #1a1f2b;
+  --s-1e293b: #1e293b;
+  --s-1f2937: #1f2937;
+  --s-374151: #374151;
+  --s-4b5563: #4b5563;
+}
+
+html[data-theme="day"] {
+  color-scheme: light;
+  --ink: 15 23 42;
+  --glass: 255 255 255;
+  --fg-strong: #0f172a;
+  --fg-strong2: #111827;
+  --fg: #1f2937;
+  --fg-b: #1e293b;
+  --fg-2: #334155;
+  --fg-2b: #334155;
+  --fg-muted: #4b5563;
+  --t-blue-300: #1d4ed8;
+  --t-blue-400: #2563eb;
+  --t-green: #047857;
+  --t-green-300: #047857;
+  --t-amber: #b45309;
+  --t-amber-300: #b45309;
+  --t-rose: #be123c;
+  --t-cyan: #0e7490;
+  --t-cyan-300: #0e7490;
+  --t-purple: #7e22ce;
+  --t-purple-300: #7e22ce;
+  --t-red-300: #b91c1c;
+  --s-0a0c10: #eef1f5;
+  --s-0b0e14: #f1f5f9;
+  --s-0b1220: #f8fafc;
+  --s-0d1117: #f8fafc;
+  --s-0f172a: #ffffff;
+  --s-10141d: #f8fafc;
+  --s-111827: #ffffff;
+  --s-121620: #ffffff;
+  --s-161a24: #ffffff;
+  --s-161b26: #ffffff;
+  --s-1a1f2b: #f1f5f9;
+  --s-1e293b: #e2e8f0;
+  --s-1f2937: #e5e7eb;
+  --s-374151: #d1d5db;
+  --s-4b5563: #9ca3af;
+  /* the page's own design tokens (app.css :root) */
+  --surface: #ffffff;
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --page: #eef1f5;
+  --panel: #ffffff;
+  --panel-2: #f1f5f9;
+  --panel-3: #e2e8f0;
+  --report: #f8fafc;
+  --tile: #f1f5f9;
+  --card-from: #ffffff;
+  --card-to: #f8fafc;
+}
+
+/* Charts and popups drawn by map.js carry their colours as SVG attributes or
+   inline styles; in daylight the pale night colours are repainted here. */
+html[data-theme="day"] [fill="#6b7280"],
+html[data-theme="day"] [fill="#9ca3af"] { fill: #4b5563; }
+html[data-theme="day"] [stroke="#9ca3af"] { stroke: #64748b; }
+html[data-theme="day"] [fill="#d1d5db"] { fill: #374151; }
+html[data-theme="day"] [fill="#0b1220"] { fill: #ffffff; }
+html[data-theme="day"] [stroke="#0b1220"] { stroke: #ffffff; }
+html[data-theme="day"] [stroke="#e5e7eb"] { stroke: #334155; }
+html[data-theme="day"] [fill="#22d3ee"] { fill: #0891b2; }
+html[data-theme="day"] [stroke="#22d3ee"] { stroke: #0891b2; }
+html[data-theme="day"] [stroke="#60a5fa"] { stroke: #2563eb; }
+html[data-theme="day"] [stroke="#c084fc"] { stroke: #9333ea; }
+html[data-theme="day"] [stroke="#34d399"] { stroke: #059669; }
+html[data-theme="day"] [stroke="#fb7185"] { stroke: #e11d48; }
+html[data-theme="day"] [style*="color:#34d399"] { color: #047857 !important; }
+html[data-theme="day"] [style*="color:#fb7185"] { color: #be123c !important; }
+html[data-theme="day"] [style*="color:#9ca3af"] { color: #4b5563 !important; }
+html[data-theme="day"] [style*="color: #34d399"] { color: #047857 !important; }
+html[data-theme="day"] [style*="color: #fb7185"] { color: #be123c !important; }
+
+/* MapLibre's own controls and popups follow the theme. */
+html[data-theme="day"] .maplibregl-popup-anchor-top .maplibregl-popup-tip,
+html[data-theme="day"] .maplibregl-popup-anchor-bottom .maplibregl-popup-tip { filter: none; }
+
+/* ── theme picker (Account menu + Settings) ─────────────────────────────── */
+.theme-switch { display: inline-flex; padding: 3px; gap: 3px; border-radius: 9999px;
+  background: rgb(var(--ink) / .06); border: 1px solid rgb(var(--ink) / .1); }
+.theme-switch button { display: inline-flex; align-items: center; gap: .4rem; border: 0;
+  background: transparent; color: var(--fg-muted); font: 600 .8rem/1 inherit; cursor: pointer;
+  padding: .45rem .85rem; border-radius: 9999px; }
+.theme-switch button:hover { color: var(--fg-strong); }
+.theme-switch button[aria-pressed="true"] { background: #2563eb; color: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+
+/* Account menu on the map header */
+.acct-wrap { position: relative; }
+.acct-menu { position: absolute; right: 0; top: calc(100% + .5rem); z-index: 60; min-width: 16rem;
+  background: var(--panel); border: 1px solid rgb(var(--ink) / .1); border-radius: .75rem;
+  box-shadow: 0 12px 32px rgba(0,0,0,.35); padding: .75rem; display: grid; gap: .65rem; }
+.acct-who { font-size: .8rem; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.acct-label { font-size: .8rem; font-weight: 600; color: var(--fg-strong); }
+.acct-link { display: block; text-align: center; padding: .55rem; border-radius: .5rem; font-size: .8rem;
+  font-weight: 600; color: var(--fg-strong); text-decoration: none; background: rgb(var(--ink) / .06); }
+.acct-link:hover { background: rgb(var(--ink) / .12); }
+
+/* Sponsor strip: the cards stay white in both themes; only the strip around
+   them follows the theme. */
+html[data-theme="day"] .pros { background: #ffffff; border-color: rgba(15,23,42,.1); box-shadow: 0 1px 3px rgba(15,23,42,.06); }
+html[data-theme="day"] .pros-title { color: #1f2937; }
+html[data-theme="day"] .pros-sub,
+html[data-theme="day"] .pros-tag { color: #64748b; border-color: rgba(15,23,42,.14); }
+html[data-theme="day"] .pro-card { border-color: rgba(15,23,42,.12); box-shadow: 0 4px 14px rgba(15,23,42,.12); }
+
+/* Chart gridlines and gauge tracks: translucent white strokes ("#ffffff12")
+   vanish on a light card. */
+html[data-theme="day"] [stroke="#ffffff0d"],
+html[data-theme="day"] [stroke="#ffffff0e"],
+html[data-theme="day"] [stroke="#ffffff12"],
+html[data-theme="day"] [stroke="#ffffff14"] { stroke: rgba(15, 23, 42, .09); }
+html[data-theme="day"] [stroke="#ffffff1c"],
+html[data-theme="day"] [stroke="#ffffff22"] { stroke: rgba(15, 23, 42, .16); }
+
+/* Forecast Comparison: fastest / slowest boxes */
+html[data-theme="day"] .cmp-box.up { background: #ecfdf5; border-color: #10b981; }
+html[data-theme="day"] .cmp-box.down { background: #fff1f2; border-color: #f43f5e; }
+html[data-theme="day"] .cmp-box.up .cmp-box-v { color: #047857; }
+html[data-theme="day"] .cmp-box.down .cmp-box-v { color: #be123c; }

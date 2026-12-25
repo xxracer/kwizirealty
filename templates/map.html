@@ -5,10 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>Market Explorer — ResDogs</title>
 <meta name="description" content="ResDogs Market Explorer — explore Houston subdivisions, ZIP codes and school zones with live sales, rent and tax data."/>
+<meta name="theme-color" content="#0a0c10"/>
+<script src="/static/theme.js?v={{ v }}"></script>
 <link rel="icon" href="/static/red-dogs-logo-64.png"/>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"/>
 <link rel="stylesheet" href="/static/app.css?v={{ v }}"/>
 <link rel="stylesheet" href="/static/sponsor.css?v={{ v }}"/>
+<link rel="stylesheet" href="/static/theme.css?v={{ v }}"/>
 </head>
 <body>
 {% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
@@ -38,10 +41,23 @@
         <span class="lbl">Save</span>
       </button>
       <a class="header-btn" id="signin-btn" href="/login?next=/map" title="Sign in" hidden>Sign in</a>
-      <button class="header-btn" id="btn-account" title="My Account">
+      <div class="acct-wrap">
+      <button class="header-btn" id="btn-account" title="My Account" aria-haspopup="true" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
         <span class="lbl">Account</span>
       </button>
+      <div class="acct-menu" id="acct-menu" hidden>
+        <div class="acct-who" id="acct-who">Not signed in</div>
+        <div class="acct-row">
+          <span class="acct-label">Appearance</span>
+          <div class="theme-switch" role="group" aria-label="Theme">
+            <button type="button" data-theme-value="day"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span>Day</span></button>
+            <button type="button" data-theme-value="night"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><span>Night</span></button>
+          </div>
+        </div>
+        <a class="acct-link" id="acct-settings" href="/admin#settings">Account &amp; settings</a>
+      </div>
+      </div>
     </div>
   </header>
 
@@ -68,7 +84,7 @@
     <div class="summary-item">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
       <span class="summary-label">Schools</span>
-      <span class="summary-value" id="sum-schools" style="color:#d1d5db">None</span>
+      <span class="summary-value" id="sum-schools" style="color:var(--fg-2)">None</span>
     </div>
     <div class="summary-right">
       <span><b id="sum-props">—</b> properties</span>
@@ -114,7 +130,7 @@
           <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <div class="section-body" hidden>
-          <div style="display:flex;align-items:center;gap:.5rem;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);border-radius:.75rem;padding:.5rem .75rem">
+          <div style="display:flex;align-items:center;gap:.5rem;background:rgb(var(--ink) / .05);border:1px solid rgb(var(--ink) / .06);border-radius:.75rem;padding:.5rem .75rem">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
             <input type="text" id="search-input" placeholder="Area, address or ZIP…" style="background:transparent;border:none;flex:1;padding:0" autocomplete="off"/>
             <button id="search-go" style="background:#2563eb;color:#fff;border:none;border-radius:.375rem;padding:.375rem .75rem;font-size:12px;font-weight:500;cursor:pointer">Go</button>
@@ -272,8 +288,8 @@
               <span class="label">Cities <span class="opt-count" id="count-cities"></span></span>
               <select id="sel-cities" class="sm" multiple size="8"></select>
             </div>
-            <div style="padding-top:1rem;border-top:1px solid rgba(255,255,255,.06)">
-              <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.75rem;color:#c084fc">
+            <div style="padding-top:1rem;border-top:1px solid rgb(var(--ink) / .06)">
+              <div style="display:flex;align-items:center;gap:.5rem;margin-bottom:.75rem;color:var(--t-purple)">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
                 <span class="section-title">School Filters</span>
               </div>
@@ -313,7 +329,7 @@
         <div class="section-body" hidden>
           <div style="display:flex;flex-direction:column;gap:.75rem">
             <label class="check" style="justify-content:space-between">
-              <span style="display:flex;align-items:center;gap:.5rem;font-weight:600;color:#fff">
+              <span style="display:flex;align-items:center;gap:.5rem;font-weight:600;color:var(--fg-strong)">
                 <input type="checkbox" id="scale-on" checked/> Scale Range on
               </span>
               <span id="scale-off-hint" style="font-size:10px;color:#6b7280" hidden>map = solid blue</span>
@@ -468,10 +484,10 @@
             </div>
 
             <div class="report-cards" id="report-cards">
-              <div class="card accent" data-card="market-overview" style="color:#60a5fa">
+              <div class="card accent" data-card="market-overview" style="color:var(--t-blue-400)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#60a5fa"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-blue-400)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg></div>
                     <h3 class="card-title">Houston Market Overview</h3>
                   </div>
                 </div>
@@ -488,50 +504,50 @@
                 <div class="card-body"><div id="market-health"></div></div>
               </div>
 
-              <div class="card accent" data-card="sales-tax-rent" style="color:#34d399">
+              <div class="card accent" data-card="sales-tax-rent" style="color:var(--t-green)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-green)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></svg></div>
                     <h3 class="card-title">Sales · Tax · Rent</h3>
                   </div>
                 </div>
                 <div class="card-body" id="sales-tax-rent"></div>
               </div>
 
-              <div class="card accent" data-card="rental-yield" style="color:#34d399">
+              <div class="card accent" data-card="rental-yield" style="color:var(--t-green)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M14.5 12.5h-3a1.5 1.5 0 0 0 0 3h1a1.5 1.5 0 0 1 0 3h-3"/><path d="M12 11v1.5M12 18.5V20"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-green)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M14.5 12.5h-3a1.5 1.5 0 0 0 0 3h1a1.5 1.5 0 0 1 0 3h-3"/><path d="M12 11v1.5M12 18.5V20"/></svg></div>
                     <h3 class="card-title">Rental Yield &amp; Cash Flow</h3>
                   </div>
                 </div>
                 <div class="card-body" id="rental-yield"></div>
               </div>
 
-              <div class="card accent" data-card="deal-finder" style="color:#fbbf24">
+              <div class="card accent" data-card="deal-finder" style="color:var(--t-amber)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#fbbf24"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-amber)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg></div>
                     <h3 class="card-title">Deal Finder</h3>
                   </div>
                 </div>
                 <div class="card-body" id="deal-finder"></div>
               </div>
 
-              <div class="card accent" data-card="time-series" style="color:#22d3ee">
+              <div class="card accent" data-card="time-series" style="color:var(--t-cyan)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#22d3ee"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-cyan)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
                     <h3 class="card-title">Time Series</h3>
                   </div>
                 </div>
                 <div class="card-body" id="time-series"></div>
               </div>
 
-              <div class="card accent" data-card="top-areas" style="color:#34d399">
+              <div class="card accent" data-card="top-areas" style="color:var(--t-green)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#34d399"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-green)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/></svg></div>
                     <h3 class="card-title">Top Areas — Forecast Comparison</h3>
                   </div>
                 </div>
@@ -548,20 +564,20 @@
                 <div class="card-body" id="forecast"></div>
               </div>
 
-              <div class="card accent" data-card="forecast" style="color:#c084fc">
+              <div class="card accent" data-card="forecast" style="color:var(--t-purple)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#c084fc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/><path d="M17 8h3v3" stroke-dasharray="2 2"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-purple)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 6-6"/><path d="M17 8h3v3" stroke-dasharray="2 2"/></svg></div>
                     <h3 class="card-title">Forecast (next 5 years)</h3>
                   </div>
                 </div>
                 <div class="card-body" id="prophet-forecast"></div>
               </div>
 
-              <div class="card accent" data-card="year-built" style="color:#22d3ee">
+              <div class="card accent" data-card="year-built" style="color:var(--t-cyan)">
                 <div class="card-head">
                   <div style="display:flex;align-items:center;gap:.5rem">
-                    <div class="card-icon" style="color:#22d3ee"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01"/></svg></div>
+                    <div class="card-icon" style="color:var(--t-cyan)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01"/></svg></div>
                     <h3 class="card-title">Year Built</h3>
                   </div>
                 </div>
