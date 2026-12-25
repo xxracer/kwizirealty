@@ -1059,8 +1059,24 @@ def admin_collection(request: Request, name: str = "users"):
 @app.get("/api/me")
 def api_me(request: Request):
     """The effective account for this browser (free when not signed in)."""
-    info = accounts.verify_id_token(request.headers.get("authorization"))
-    return JSONResponse(accounts.resolve_account((info or {}).get("email")))
+    return JSONResponse(accounts.account_for_token(request.headers.get("authorization")))
+
+
+@app.get("/api/admin/admins")
+def admin_admins_list(request: Request):
+    """Who can open the CMS: owners (Vercel, permanent) and CMS-added admins."""
+    admin.verify_admin(request.headers.get("authorization"))
+    return JSONResponse({"admins": accounts.list_admins()})
+
+
+@app.post("/api/admin/admins")
+async def admin_admins_change(request: Request):
+    me = admin.verify_admin(request.headers.get("authorization"))
+    body = await request.json()
+    email = str(body.get("email") or "")
+    if body.get("action") == "remove":
+        return JSONResponse({"admins": accounts.remove_admin(email, by=me)})
+    return JSONResponse({"admins": accounts.add_admin(email)})
 
 
 @app.get("/api/admin/gate")
@@ -1110,16 +1126,16 @@ async def admin_user_delete(request: Request):
 
 @app.get("/api/admin/my-company")
 def admin_my_company(request: Request):
-    """An Enterprise account's own company (to manage its seats)."""
-    info = accounts.verify_id_token(request.headers.get("authorization"))
-    acct = accounts.resolve_account((info or {}).get("email"))
+    """An Enterprise account's own company. Only its owner may change the seats."""
+    acct = accounts.account_for_token(request.headers.get("authorization"))
     if acct.get("plan") != "enterprise" or not acct.get("company"):
         raise HTTPException(status_code=403, detail="Enterprise account required")
     company = next(
         (c for c in accounts.list_companies() if c.get("_id") == acct["company"]["id"]),
         None,
     )
-    return JSONResponse({"company": company, "account": acct})
+    can_manage = bool(company) and (company.get("ownerEmail") or "").lower() == (acct.get("email") or "")
+    return JSONResponse({"company": company, "account": acct, "canManage": can_manage})
 
 
 @app.get("/api/admin/companies")
@@ -1141,8 +1157,8 @@ async def admin_company_create(request: Request):
 
 @app.post("/api/admin/companies/employee-add")
 async def admin_company_add_employee(request: Request):
-    _admin_or_enterprise(request)
     body = await request.json()
+    _admin_or_enterprise(request, str(body.get("companyId") or ""))
     return JSONResponse(accounts.add_employee(
         str(body.get("companyId") or ""), str(body.get("email") or "")
     ))
@@ -1150,8 +1166,8 @@ async def admin_company_add_employee(request: Request):
 
 @app.post("/api/admin/companies/employee-remove")
 async def admin_company_remove_employee(request: Request):
-    _admin_or_enterprise(request)
     body = await request.json()
+    _admin_or_enterprise(request, str(body.get("companyId") or ""))
     return JSONResponse(accounts.remove_employee(
         str(body.get("companyId") or ""), str(body.get("email") or "")
     ))
@@ -1175,18 +1191,24 @@ async def admin_company_subscription(request: Request):
     ))
 
 
-def _admin_or_enterprise(request: Request) -> dict:
-    """Admins manage everyone; an Enterprise account manages its own seats."""
+def _admin_or_enterprise(request: Request, company_id: str) -> dict:
+    """Admins manage every company; otherwise only the owner of an Enterprise
+    company may change that company's seats (never another company's)."""
     auth = request.headers.get("authorization")
     try:
         admin.verify_admin(auth)
         return {"role": "admin"}
-    except Exception:  # noqa: BLE001
-        info = accounts.verify_id_token(auth)
-        acct = accounts.resolve_account((info or {}).get("email"))
-        if acct.get("plan") != "enterprise" or not acct.get("company"):
-            raise HTTPException(status_code=403, detail="Enterprise account required") from None
-        return acct
+    except HTTPException:
+        pass
+    acct = accounts.account_for_token(auth)
+    if acct.get("plan") != "enterprise" or not acct.get("company"):
+        raise HTTPException(status_code=403, detail="Enterprise account required")
+    if acct["company"].get("id") != company_id:
+        raise HTTPException(status_code=403, detail="You can only manage your own company")
+    company = next((c for c in accounts.list_companies() if c.get("_id") == company_id), None)
+    if not company or (company.get("ownerEmail") or "").lower() != (acct.get("email") or ""):
+        raise HTTPException(status_code=403, detail="Only the company owner can change its seats")
+    return acct
 
 
 # ── ads ─────────────────────────────────────────────────────────────────────

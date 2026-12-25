@@ -3,7 +3,8 @@ admin.py — the RESDOGS CMS backend.
 
 Same project, same rules as `new kwizi`: a Google account signs in with the
 Firebase JS SDK, the server verifies the ID token and checks the email against
-`NEXT_PUBLIC_CMS_ALLOWED_EMAILS`.
+`NEXT_PUBLIC_CMS_ALLOWED_EMAILS` (owners) plus admins added in the CMS. The
+admin list is never sent to the browser.
 
 Capabilities:
   - dataset status (committed / pending rows, per year)
@@ -62,8 +63,10 @@ POLY_COLUMN = {
 # ── auth ─────────────────────────────────────────────────────────────────────
 
 def _allowed_emails() -> set[str]:
-    raw = fd._env("NEXT_PUBLIC_CMS_ALLOWED_EMAILS") or ""
-    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+    """Owner admins (Vercel) + admins added in the CMS."""
+    import accounts
+
+    return accounts._admins()
 
 
 def verify_admin(authorization: str | None) -> str:
@@ -84,8 +87,10 @@ def verify_admin(authorization: str | None) -> str:
     email = (info.get("email") or "").lower()
     if not info.get("email_verified"):
         raise HTTPException(status_code=403, detail="Email not verified")
+    import accounts
+
     allowed = _allowed_emails()
-    if not allowed:
+    if not accounts.owner_admins():
         raise HTTPException(
             status_code=403,
             detail="No admin allowlist configured (NEXT_PUBLIC_CMS_ALLOWED_EMAILS)",
@@ -101,7 +106,6 @@ def public_firebase_config() -> dict:
         "authDomain": fd._env("NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN"),
         "projectId": fd.PROJECT,
         "appId": fd._env("NEXT_PUBLIC_FIREBASE_APP_ID"),
-        "allowedEmails": sorted(_allowed_emails()),
     }
 
 

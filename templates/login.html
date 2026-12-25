@@ -140,7 +140,6 @@
   const auth = getAuth(app);
   await setPersistence(auth, browserLocalPersistence).catch(() => {});
 
-  const allowed = (cfg.allowedEmails || []).map((e) => e.toLowerCase());
 
   function showError(text) {
     const el = $('error');
@@ -148,8 +147,17 @@
     el.classList.remove('hidden');
   }
 
-  function allowedEmail(email) {
-    return !allowed.length || allowed.includes(String(email || '').toLowerCase());
+  // The server decides who may open the CMS (the admin list never reaches the browser).
+  async function mayEnter(user) {
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/me', { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return false;
+      const me = await res.json();
+      return !!me.isAdmin || me.plan === 'enterprise';
+    } catch (err) {
+      return false;
+    }
   }
 
   function startCheck() {
@@ -157,19 +165,23 @@
     $('checking').classList.remove('hidden');
   }
 
-  onAuthStateChanged(auth, (user) => {
+  onAuthStateChanged(auth, async (user) => {
     if (!user) {
       $('checking').classList.add('hidden');
       $('actions').classList.remove('hidden');
       return;
     }
-    if (!allowedEmail(user.email)) {
-      showError(`${user.email} is not an admin account.`);
+    startCheck();
+    if (!(await mayEnter(user))) {
+      $('checking').classList.add('hidden');
+      $('actions').classList.remove('hidden');
+      $('google-label').textContent = 'Continue with Google';
+      $('google').disabled = false;
+      showError(`${user.email} does not have access to the CMS. Ask an administrator to add you.`);
       auth.signOut();
       return;
     }
-    startCheck();
-    location.replace(next);
+    location.replace(next.startsWith('/') && !next.startsWith('//') ? next : '/admin');
   });
 
   $('google').addEventListener('click', async () => {

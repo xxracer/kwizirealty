@@ -214,6 +214,12 @@
   .toggle span { position: absolute; top: .25rem; left: .25rem; width: 1rem; height: 1rem; border-radius: 50%; background: #fff; transition: transform .15s; }
   .toggle[aria-checked="true"] { background: #10b981; }
   .toggle[aria-checked="true"] span { transform: translateX(1.25rem); }
+  .admins-list { list-style: none; margin: .8rem 0 0; padding: 0; display: grid; gap: .4rem; }
+  .admins-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .7rem;
+    border: 1px solid var(--border); border-radius: .6rem; font-size: .82rem; }
+  .admins-list .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: .15rem .4rem; border-radius: .25rem;
+    background: rgba(16,185,129,.15); color: #34d399; margin-left: .5rem; }
+  .admins-list .tag.you { background: rgba(59,130,246,.15); color: #93c5fd; }
   .cms-table { width: 100%; border-collapse: collapse; font-size: .82rem; text-align: left; }
   .cms-table thead { background: var(--background); }
   .cms-table th { padding: .7rem 1.2rem; color: #9ca3af; font-weight: 500; font-size: .75rem; border-bottom: 1px solid var(--border); }
@@ -851,6 +857,19 @@
           <button class="btn" id="u-new">＋ New User</button>
         </div>
 
+        <div class="card2" id="admins-card" hidden style="margin-bottom:1rem">
+          <h4 style="margin:0;display:flex;align-items:center;gap:.5rem"><span class="emerald">🔑</span> Administrators</h4>
+          <p class="muted" style="font-size:.72rem;margin:.35rem 0 0;line-height:1.5">
+            Only these accounts can open the CMS (data management, ads, users). They sign in with Google
+            or email using exactly this address. <b>Owner</b> admins are set in Vercel and cannot be removed here.
+          </p>
+          <ul id="admins-list" class="admins-list"></ul>
+          <form id="admin-add" style="display:flex;gap:.5rem;margin-top:.6rem">
+            <input id="admin-email" type="email" placeholder="name@example.com" autocomplete="off" style="flex:1"/>
+            <button class="btn emerald" type="submit">Add admin</button>
+          </form>
+        </div>
+
         <div class="card2" id="gate-card">
           <h4 style="margin:0;display:flex;align-items:center;gap:.5rem"><span class="emerald">🛡</span> Access Control</h4>
           <p class="muted" style="font-size:.72rem;margin:.35rem 0 0;line-height:1.5">
@@ -1087,8 +1106,7 @@
 
     let account = { plan: 'free', isAdmin: false };
     try { account = await api('/api/me'); } catch (err) { console.warn(err); }
-    const allowed = (cfg.allowedEmails || []).map((e) => e.toLowerCase());
-    const isAdmin = account.isAdmin || allowed.includes(state.email.toLowerCase());
+    const isAdmin = !!account.isAdmin;          // decided by the server
     const isEnterprise = account.plan === 'enterprise';
     if (!isAdmin && !isEnterprise) { await signOut(auth); location.replace('/login?next=/admin'); return; }
 
@@ -1138,7 +1156,8 @@
       $('view-users').classList.remove('hidden');
       const isAdmin = !!state.isAdmin;
       $('u-new').hidden = !isAdmin;
-      if (isAdmin) { loadUsers(); loadCompanies(); } else { loadMyCompany(); }
+      $('admins-card').hidden = !isAdmin;
+      if (isAdmin) { loadAdmins(); loadUsers(); loadCompanies(); } else { loadMyCompany(); }
     }
     else {
       $('view-section').classList.remove('hidden');
@@ -2406,6 +2425,37 @@
     }));
   }
 
+  // ── administrators ────────────────────────────────────────────────────────
+  async function loadAdmins() {
+    try {
+      const { admins = [] } = await api('/api/admin/admins');
+      const me = state.email.toLowerCase();
+      $('admins-list').innerHTML = admins.map((a) => `<li>
+        <span>${esc(a.email)}${a.permanent ? '<span class="tag">Owner</span>' : ''}${a.email === me ? '<span class="tag you">You</span>' : ''}</span>
+        ${a.permanent || a.email === me ? '' : `<button class="btn danger-ghost" data-admin-rm="${esc(a.email)}">Remove</button>`}
+      </li>`).join('');
+      document.querySelectorAll('[data-admin-rm]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm(`Remove admin access for ${b.dataset.adminRm}? They are signed out of the CMS on their next action.`)) return;
+        try {
+          await api('/api/admin/admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'remove', email: b.dataset.adminRm }) });
+          toast('Admin removed.');
+        } catch (err) { toast(err.message, 'error'); }
+        loadAdmins();
+      }));
+    } catch (err) { $('admins-list').innerHTML = `<li class="err">${esc(err.message)}</li>`; }
+  }
+  $('admin-add').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = $('admin-email').value.trim();
+    if (!email) return;
+    try {
+      await api('/api/admin/admins', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'add', email }) });
+      $('admin-email').value = '';
+      toast(`${email} can now open the CMS.`);
+    } catch (err) { toast(err.message, 'error'); }
+    loadAdmins();
+  });
+
   async function loadCompanies() {
     try {
       const { companies = [] } = await api('/api/admin/companies');
@@ -2418,11 +2468,12 @@
 
   async function loadMyCompany() {
     try {
-      const { company } = await api('/api/admin/my-company');
+      const { company, canManage = false } = await api('/api/admin/my-company');
       $('companies-list').innerHTML = company
-        ? companyCard(company, true, true)
+        ? companyCard(company, canManage, true)
+          + (canManage ? '' : '<p class="muted" style="font-size:.75rem;margin:.6rem 0 0">Only the company owner can add or remove seats.</p>')
         : '<div class="card2" style="text-align:center;color:#6b7280">Your company record could not be loaded.</div>';
-      bindCompanyActions(company ? [company] : [], loadMyCompany, true);
+      bindCompanyActions(company ? [company] : [], loadMyCompany, canManage);
     } catch (err) { $('companies-list').innerHTML = `<span class="err">${err.message}</span>`; }
   }
 
