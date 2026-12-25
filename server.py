@@ -234,7 +234,7 @@ def api_map(
     })
 
 
-_geo_bytes: dict[str, tuple[int, bytes]] = {}
+_geo_bytes: dict[str, tuple[int, bytes, str]] = {}
 
 
 @app.get("/api/geojson")
@@ -252,19 +252,25 @@ def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
     # it, and the poly_ids the browser holds must match the new geometry.
     hit = _geo_bytes.get(boundary)
     if hit is None or hit[0] != id(raw):
-        hit = (id(raw), _gzip.compress(
-            json.dumps(raw, separators=(",", ":")).encode("utf-8"), 6
-        ))
+        import hashlib as _hashlib
+        body = _gzip.compress(json.dumps(raw, separators=(",", ":")).encode("utf-8"), 6)
+        hit = (id(raw), body, _hashlib.sha1(body).hexdigest()[:20])
         _geo_bytes[boundary] = hit
-    body = hit[1]
-    if "gzip" in (request.headers.get("accept-encoding") or ""):
-        return Response(
-            content=body,
-            media_type="application/json",
-            headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
-        )
-    import gzip as _gz
-    return Response(content=_gz.decompress(body), media_type="application/json")
+    body, digest = hit[1], hit[2]
+    gz = "gzip" in (request.headers.get("accept-encoding") or "")
+    # The browser keeps the geometry and revalidates on each visit: an
+    # unchanged boundary costs a 304, not a multi-MB download. The tag
+    # follows the content, so an admin upload is picked up immediately.
+    etag = f'"{digest}-{"gz" if gz else "id"}"'
+    headers = {"ETag": etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+    inm = request.headers.get("if-none-match") or ""
+    if etag in [t.strip().removeprefix("W/") for t in inm.split(",")]:
+        return Response(status_code=304, headers=headers)
+    if gz:
+        return Response(content=body, media_type="application/json",
+                        headers={**headers, "Content-Encoding": "gzip"})
+    return Response(content=_gzip.decompress(body), media_type="application/json",
+                    headers=headers)
 
 
 # ── map layers ───────────────────────────────────────────────────────────────

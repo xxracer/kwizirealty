@@ -272,9 +272,13 @@
   }
 
   // ── load + draw ───────────────────────────────────────────────────────────
-  async function loadBoundary(boundary) {
+  function fetchBoundary(boundary) {
+    return api('/api/geojson', new URLSearchParams({ boundary }));
+  }
+  // `prefetched`: a request already in flight (started alongside the values).
+  async function loadBoundary(boundary, prefetched) {
     showOverlay('Loading Boundary Data...', 'Drawing areas from the published boundary file.');
-    const fc = await api('/api/geojson', new URLSearchParams({ boundary }));
+    const fc = await (prefetched || fetchBoundary(boundary));
     // Indexed by the server's poly_id (the .gpkg row index, as in Real_Stat).
     // Can have holes: a row without geometry has no feature.
     state.features = [];
@@ -304,12 +308,15 @@
     return [x / ring.length, y / ring.length];
   }
 
-  async function loadValues() {
-    showOverlay('Loading Data...', 'Fetching the market dataset for the map.');
+  function fetchValues() {
     const params = filterQuery();
     params.set('boundary', state.boundary);
     params.set('metric', state.metric);
-    const data = await api('/api/map', params);
+    return api('/api/map', params);
+  }
+  async function loadValues(prefetched) {
+    showOverlay('Loading Data...', 'Fetching the market dataset for the map.');
+    const data = await (prefetched || fetchValues());
     state.metricValues = data.values || {};
     state.vmin = data.vmin;
     state.vmax = data.vmax;
@@ -446,8 +453,12 @@
   async function refreshAll() {
     setHeaderLoading(true);
     try {
+      // Both requests go out together; the geometry is applied first because
+      // painting needs the features.
+      const valuesP = fetchValues();
+      valuesP.catch(() => {});
       if (state.loadedBoundary !== state.boundary) await loadBoundary(state.boundary);
-      await loadValues();
+      await loadValues(valuesP);
       if (state.reportOpen) await renderReport();
     } catch (err) {
       console.error(err);
@@ -3164,8 +3175,14 @@
       .then((d) => { if (d && d.byPolygon) state.zipFallback = d.byPolygon; })
       .catch(() => {});
     if (window.RESDOGS_ACCOUNT) applyAccount(window.RESDOGS_ACCOUNT);
+    // Start both data requests now, in parallel, rather than after the base
+    // map has loaded and one after the other.
+    const boundaryP = fetchBoundary(state.boundary);
+    const valuesP = fetchValues();
+    boundaryP.catch(() => {});
+    valuesP.catch(() => {});
     state.map.on('load', () => {
-      loadBoundary(state.boundary).then(() => loadValues()).catch((e) => {
+      loadBoundary(state.boundary, boundaryP).then(() => loadValues(valuesP)).catch((e) => {
         console.error(e); toast('Could not load the map data.');
       });
     });
