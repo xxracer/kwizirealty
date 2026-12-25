@@ -356,13 +356,13 @@ select[multiple] option { padding: .2rem .3rem; white-space: nowrap; overflow: h
 .premium-locked { opacity: .35; pointer-events: none; position: relative; }
 
 /* ── map card ───────────────────────────────────────────────────────────── */
-/* The map fills the viewport (sponsors sit in the report, not around the map). */
+/* The map fills the viewport, minus the sponsor strip above it (--pros-h, set by map.js). */
 .map-card {
   position: relative; min-width: 0; flex: 1 1 auto;
-  height: calc(100vh - 170px); min-height: 480px; max-height: none;
+  height: calc(100vh - 170px - var(--pros-h, 0px)); min-height: 440px; max-height: none;
 }
 @media (max-width: 639px) {
-  .map-card { height: calc(100vh - 235px); min-height: 420px; }
+  .map-card { height: calc(100vh - 235px - var(--pros-h, 0px)); min-height: 400px; }
 }
 .map-shell {
   position: absolute; inset: 0; background: var(--panel);

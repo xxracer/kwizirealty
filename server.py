@@ -1220,12 +1220,13 @@ AD_UPLOAD_MAX = 15 * 1024 * 1024
 
 @app.get("/api/ads")
 def api_ads(request: Request):
-    """Sponsored professionals for the selected areas: the campaigns serving
-    one of their ZIP codes, plus Houston-wide ones. Never cached, so a paused
-    or deleted campaign is gone on the next report."""
+    """Sponsored professionals shown above the map: for a selection, the
+    campaigns serving its ZIP codes plus Houston-wide ones; with nothing
+    selected, the campaigns set to show anyway. Never cached."""
     q = request.query_params
     boundary = q.get("boundary") or ""
     zips: list[str] = []
+    ids: list[int] = []
     try:
         ids = _selected_from_query(q)
         if boundary in engine.RS_BOUNDARIES and ids:
@@ -1233,7 +1234,7 @@ def api_ads(request: Request):
     except Exception as exc:  # noqa: BLE001 - sponsors are optional; never break the report
         print(f"[ads] zip lookup failed: {exc}")
     return JSONResponse(
-        {"zips": zips, "ads": ads.ads_for_zips(zips)},
+        {"zips": zips, "ads": ads.ads_for_zips(zips, selected=bool(ids))},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -1257,7 +1258,7 @@ async def _ad_form(request: Request) -> tuple[dict, bytes | None]:
         if len(content) > AD_UPLOAD_MAX:
             raise HTTPException(status_code=400, detail="The picture is too large to upload")
     fields = {k: form.get(k) for k in ("id", "title", "category", "headline", "contactName", "phone",
-                                       "email", "website", "zips", "beneficiaryName", "endDate", "imageFit")}
+                                       "email", "website", "zips", "beneficiaryName", "endDate", "imageFit", "showAlways")}
     return {k: (str(v) if v is not None else "") for k, v in fields.items()}, content
 
 

@@ -12,6 +12,7 @@ Model:
     phone, email, website, zips: ["77005", ...] ([] = all of Houston),
     mediaUrl, mediaPath, mediaType, imageFit: cover (photo) | contain (logo),
     beneficiaryName (internal: billed to),
+    showAlways: also shown above the map when no area is selected,
     status: active|inactive, endDate: YYYY-MM-DD or "" (last day shown), createdAt }
 A campaign is live while it is active, has a picture and its end date
 (Houston time) has not passed.
@@ -123,6 +124,7 @@ def _shape(doc: dict, today: str) -> dict:
     for k in ("headline", "contactName", "phone", "email", "beneficiaryName"):
         ad[k] = str(ad.get(k) or "")
     ad["imageFit"] = "contain" if ad.get("imageFit") == "contain" else "cover"
+    ad["showAlways"] = bool(ad.get("showAlways"))
     ad["zips"] = sorted({str(z) for z in (ad.get("zips") or []) if ZIP_RE.fullmatch(str(z))})
     ad["status"] = ad.get("status") or "active"
     ad["endDate"] = ad.get("endDate") or ""
@@ -148,13 +150,19 @@ def list_ads(active_only: bool = False) -> list[dict]:
     return ads
 
 
-def ads_for_zips(zips: list[str]) -> list[dict]:
-    """Live campaigns for the selected ZIPs: the ones serving one of them, then
-    the Houston-wide ones (no ZIPs). Only public fields leave the server."""
+def ads_for_zips(zips: list[str], selected: bool = True) -> list[dict]:
+    """Live campaigns to show above the map.
+
+    With a selection: the ones serving one of its ZIPs, then the Houston-wide
+    ones (no ZIPs). Without a selection: only campaigns set to "show even when
+    no area is selected". Only public fields leave the server."""
     want = set(zips or [])
     out = []
     for ad in list_ads(active_only=True):
-        if ad["zips"] and not (want & set(ad["zips"])):
+        if not selected:
+            if not ad["showAlways"]:
+                continue
+        elif ad["zips"] and not (want & set(ad["zips"])):
             continue
         pub = {k: ad.get(k) for k in PUBLIC_FIELDS}
         pub["match"] = "area" if ad["zips"] else "houston"
@@ -306,6 +314,7 @@ def _details(form: dict) -> dict:
         "zips": parse_zips(form.get("zips")),
         "beneficiaryName": str(form.get("beneficiaryName") or "").strip()[:120],
         "imageFit": "contain" if form.get("imageFit") == "contain" else "cover",
+        "showAlways": str(form.get("showAlways") or "").lower() in ("1", "true", "on", "yes"),
         "endDate": _end_date(str(form.get("endDate") or "")),
     }
 
