@@ -996,6 +996,48 @@ def _get_index(boundary: str):
     return tree, geoms, names, fids, bases
 
 
+_zip_cover_cache: dict[tuple, list[str]] = {}
+
+
+def zips_for_selection(boundary: str, poly_ids: list[int]) -> list[str]:
+    """ZIP codes the selected areas lie in (for sponsored professionals).
+
+    ZIP areas: their own names. Other boundaries: every ZIP polygon covering at
+    least 10% of a selected area, and always the one covering most of it, so
+    an edge that only touches a neighbouring ZIP does not count."""
+    if boundary not in RS_BOUNDARIES or not poly_ids:
+        return []
+    if boundary == "zipcodes":
+        keys = poly_index("zipcodes")["keys"]
+        return sorted({keys[p] for p in poly_ids if 0 <= p < len(keys) and keys[p]})
+    out: set[str] = set()
+    _tree, geoms, _names, fids, _bases = _get_index(boundary)
+    by_id = dict(zip(fids, geoms))
+    ztree, zgeoms, znames, _zf, _zb = _get_index("zipcodes")
+    if ztree is None:
+        return []
+    for pid in poly_ids:
+        key = (boundary, int(pid))
+        hit = _zip_cover_cache.get(key)
+        if hit is None:
+            hit = []
+            geom = by_id.get(int(pid))
+            if geom is not None and geom.area > 0:
+                shares = []
+                for i in ztree.query(geom):
+                    try:
+                        share = zgeoms[i].intersection(geom).area / geom.area
+                    except Exception:  # noqa: BLE001 - invalid geometry: skip it
+                        continue
+                    if share > 0 and znames[i]:
+                        shares.append((share, znames[i]))
+                shares.sort(reverse=True)
+                hit = sorted({n for sh, n in shares if sh >= 0.10} | ({shares[0][1]} if shares else set()))
+            _zip_cover_cache[key] = hit
+        out.update(hit)
+    return sorted(out)
+
+
 def assign_points(boundary: str, lats: list, lngs: list) -> list[int | None]:
     """Assign each point to a poly_id (smallest containing polygon wins)."""
     tree, geoms, _names, fids, _bases = _get_index(boundary)

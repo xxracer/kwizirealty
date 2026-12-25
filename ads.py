@@ -1,14 +1,23 @@
 """
-ads.py — Ad campaigns (Firestore `ads`; media in MotherDuck `ad_media`, or Storage).
+ads.py — Sponsored local professionals (Firestore `ads`; picture in MotherDuck
+`ad_media`, or Storage as a fallback).
+
+A campaign is a professional serving Houston areas — a lender, an insurance
+agent, a real estate agent — shown in the "Local professionals" strip of an
+area report when the selected areas include one of its ZIP codes (or anywhere
+when it lists none). Several campaigns for the same area rotate.
 
 Model:
-  { title, mediaUrl, mediaType: image|video, targetUrl, beneficiaryName,
-    placement: corner|top|bottom|right, status: active|inactive,
-    endDate: YYYY-MM-DD or "" (last day shown), createdAt }
-A campaign is on the map while it is active, has media and its end date
+  { title (business / professional name), category, headline, contactName,
+    phone, email, website, zips: ["77005", ...] ([] = all of Houston),
+    mediaUrl, mediaPath, mediaType, imageFit: cover (photo) | contain (logo),
+    beneficiaryName (internal: billed to),
+    status: active|inactive, endDate: YYYY-MM-DD or "" (last day shown), createdAt }
+A campaign is live while it is active, has a picture and its end date
 (Houston time) has not passed.
 """
 
+import io
 import re
 import time
 import urllib.error
@@ -22,19 +31,23 @@ from fastapi import HTTPException
 import firebase_data as fd
 from admin import _set_download_token, _storage_bucket, _upload_object
 
-PLACEMENTS = {
-    "corner": "Left of the map (side column)",
-    "top": "Above the map (thin banner)",
-    "bottom": "Below the map (thin banner)",
-    "right": "Right of the map (side column)",
+CATEGORIES = {
+    "lender": "Mortgage lender",
+    "insurance": "Insurance",
+    "agent": "Real estate agent",
+    "other": "Home services",
 }
+CATEGORY_ORDER = list(CATEGORIES)
 PHONE_RE = re.compile(r"^[+]?[\d\s().-]{7,}$")
-RECOMMENDED = {
-    "corner": (160, 600),
-    "top": (1024, 80),
-    "bottom": (1024, 80),
-    "right": (160, 600),
-}
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ZIP_RE = re.compile(r"\b\d{5}\b")
+MAX_TITLE, MAX_HEADLINE = 80, 140
+# Pictures are stored small: the card shows them at most ~96 px (x2 for sharp
+# screens), so 640 px on the long side is plenty.
+IMAGE_MAX_SIDE = 640
+IMAGE_MAX_PIXELS = 60_000_000          # refuse decompression bombs
+PUBLIC_FIELDS = ("id", "title", "category", "categoryLabel", "headline", "contactName", "phone",
+                 "email", "website", "zips", "mediaUrl", "imageFit")
 
 
 def _today() -> str:
@@ -48,12 +61,18 @@ def _today() -> str:
 
 
 def normalize_url(value: str) -> str:
-    """A link the browser can follow: phone numbers stay as they are (the map
-    turns them into SMS links), bare domains get https://."""
+    """A link the browser can follow: bare domains get https://."""
     v = (value or "").strip()
-    if not v or PHONE_RE.match(v) or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", v):
+    if not v or re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", v):
         return v
     return "https://" + v.lstrip("/")
+
+
+def _website(value: str) -> str:
+    v = normalize_url(value)
+    if v and not re.match(r"^https?://[^\s/]+\.[^\s]+$", v, re.I):
+        raise HTTPException(status_code=400, detail="The website must be a web address, e.g. www.example.com")
+    return v
 
 
 def _end_date(value: str) -> str:
@@ -66,23 +85,55 @@ def _end_date(value: str) -> str:
         raise HTTPException(status_code=400, detail="End date must be YYYY-MM-DD") from None
 
 
+def known_zips() -> list[str]:
+    """ZIP codes on the map (the zip boundary), for validation and the CMS picker."""
+    try:
+        import engine
+
+        return sorted({k for k in engine.poly_index("zipcodes")["keys"] if ZIP_RE.fullmatch(k or "")})
+    except Exception:  # noqa: BLE001 - boundary not loadable: accept any 5-digit ZIP
+        return []
+
+
+def parse_zips(value) -> list[str]:
+    """ZIPs from a list or free text ("77005, 77025 77030"); unknown ones are an error."""
+    raw = value if isinstance(value, list) else ZIP_RE.findall(str(value or ""))
+    zips = sorted({str(z).strip() for z in raw if ZIP_RE.fullmatch(str(z).strip())})
+    known = set(known_zips())
+    unknown = [z for z in zips if known and z not in known]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Not a ZIP code on the map: {', '.join(unknown[:8])}")
+    return zips
+
+
 def _shape(doc: dict, today: str) -> dict:
-    """The campaign as the CMS and the map see it: its id, a usable link and
-    whether it is live right now."""
+    """The campaign as the CMS sees it: its id, usable links, whether it is live."""
     ad = dict(doc)
     ad["id"] = ad.get("_id") or ad.get("id") or ""
-    ad["targetUrl"] = normalize_url(ad.get("targetUrl") or "")
+    ad["category"] = ad.get("category") if ad.get("category") in CATEGORIES else "other"
+    ad["categoryLabel"] = CATEGORIES[ad["category"]]
+    # Older campaigns kept their link in targetUrl (a phone or a web address).
+    legacy = str(ad.get("targetUrl") or "").strip()
+    if legacy and not ad.get("website") and not ad.get("phone"):
+        if PHONE_RE.match(legacy):
+            ad["phone"] = legacy
+        else:
+            ad["website"] = normalize_url(legacy)
+    ad["website"] = normalize_url(ad.get("website") or "")
+    for k in ("headline", "contactName", "phone", "email", "beneficiaryName"):
+        ad[k] = str(ad.get(k) or "")
+    ad["imageFit"] = "contain" if ad.get("imageFit") == "contain" else "cover"
+    ad["zips"] = sorted({str(z) for z in (ad.get("zips") or []) if ZIP_RE.fullmatch(str(z))})
     ad["status"] = ad.get("status") or "active"
     ad["endDate"] = ad.get("endDate") or ""
-    ad["broken"] = not ad.get("mediaUrl")             # e.g. a stray record without media
+    ad["broken"] = not ad.get("mediaUrl") or ad.get("mediaType") == "video"
     ad["expired"] = bool(ad["endDate"]) and ad["endDate"] < today
     ad["live"] = ad["status"] == "active" and not ad["expired"] and not ad["broken"]
     return ad
 
 
 def list_ads(active_only: bool = False) -> list[dict]:
-    """All campaigns (CMS) or only the ones to show on the map now. The map
-    list raises on a Firestore error so a failure is never cached as "no ads"."""
+    """All campaigns (CMS) or only live ones. The map list never raises."""
     try:
         docs = fd._fs_list("ads")
     except Exception:  # noqa: BLE001
@@ -97,18 +148,59 @@ def list_ads(active_only: bool = False) -> list[dict]:
     return ads
 
 
+def ads_for_zips(zips: list[str]) -> list[dict]:
+    """Live campaigns for the selected ZIPs: the ones serving one of them, then
+    the Houston-wide ones (no ZIPs). Only public fields leave the server."""
+    want = set(zips or [])
+    out = []
+    for ad in list_ads(active_only=True):
+        if ad["zips"] and not (want & set(ad["zips"])):
+            continue
+        pub = {k: ad.get(k) for k in PUBLIC_FIELDS}
+        pub["match"] = "area" if ad["zips"] else "houston"
+        pub["servesSelected"] = sorted(want & set(ad["zips"]))
+        out.append(pub)
+    out.sort(key=lambda a: (CATEGORY_ORDER.index(a["category"]), a["match"] != "area"))
+    return out
+
+
 def _require(ad_id: str) -> None:
     if not ad_id or ad_id in ("undefined", "null"):
         raise HTTPException(status_code=400, detail="Missing campaign id")
 
 
-def _store_media(content: bytes, filename: str, content_type: str, key: str) -> dict:
-    """Save campaign media under ``key``; returns the record's media fields.
-    Each upload gets its own key, so a replaced image is never served from a
+# ── pictures ──────────────────────────────────────────────────────────────────
+
+def process_image(content: bytes) -> tuple[bytes, str]:
+    """Any picture Pillow reads (JPEG, PNG, TIFF, WebP, GIF, BMP, ...) → a small
+    WebP: upright (EXIF), at most IMAGE_MAX_SIDE px on the long side."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    Image.MAX_IMAGE_PIXELS = IMAGE_MAX_PIXELS
+    try:
+        img = Image.open(io.BytesIO(content))
+        img.seek(0)                                   # first frame of a GIF / multi-page TIFF
+        img = ImageOps.exif_transpose(img)
+        img.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail="That file is not a picture this site can read. Use JPEG, PNG, TIFF, WebP, GIF or BMP.",
+        ) from None
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA" if "A" in img.getbands() or img.mode == "P" else "RGB")
+    img.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE), Image.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, "WEBP", quality=84, method=5)
+    return out.getvalue(), "image/webp"
+
+
+def _store_media(content: bytes, key: str) -> dict:
+    """Save the (already processed) picture under ``key``; returns the record's media fields.
+    Each upload gets its own key, so a replaced picture is never served from a
     browser's cache of the old one."""
-    ext = (filename.rsplit(".", 1)[-1] if "." in filename else "bin").lower()[:8]
-    media_type = "video" if (content_type or "").startswith("video/") else "image"
     object_path = ""
+    ctype = "image/webp"
     # PRIMARY: the media lives in MotherDuck (Firebase Storage can be down/402).
     try:
         import md_data
@@ -121,18 +213,18 @@ def _store_media(content: bytes, filename: str, content_type: str, key: str) -> 
         con.execute(
             "INSERT OR REPLACE INTO ad_media (ad_id, content_type, data, created_at) "
             "VALUES (?, ?, ?, now())",
-            [key, content_type or "application/octet-stream", content],
+            [key, ctype, content],
         )
         media_url = f"/api/ad-media/{key}"
     except Exception:  # noqa: BLE001 - fall back to Storage
-        object_path = f"ads/{int(time.time())}-{uuid.uuid4().hex[:8]}.{ext}"
-        _upload_object(object_path, content, content_type or "application/octet-stream")
+        object_path = f"ads/{int(time.time())}-{uuid.uuid4().hex[:8]}.webp"
+        _upload_object(object_path, content, ctype)
         media_url = _set_download_token(object_path)
-    return {"mediaUrl": media_url, "mediaPath": object_path, "mediaType": media_type}
+    return {"mediaUrl": media_url, "mediaPath": object_path, "mediaType": "image"}
 
 
 def _remove_media(ad: dict) -> None:
-    """Best-effort removal of a campaign's stored media (MotherDuck row and/or Storage object)."""
+    """Best-effort removal of a campaign's stored picture (MotherDuck row and/or Storage object)."""
     url = str(ad.get("mediaUrl") or "")
     key = url.rsplit("/", 1)[-1] if url.startswith("/api/ad-media/") else ""
     if key:
@@ -161,6 +253,8 @@ def _remove_media(ad: dict) -> None:
             pass
 
 
+# ── create / edit / status / delete ──────────────────────────────────────────
+
 def _find(ad_id: str) -> dict:
     _require(ad_id)
     ad = next((a for a in list_ads() if a["id"] == ad_id), None)
@@ -178,60 +272,78 @@ def _patch(ad_id: str, fields: dict) -> None:
         raise
 
 
-def create_ad(title: str, target_url: str, placement: str, content: bytes,
-              filename: str, content_type: str, beneficiary: str = "",
-              end_date: str = "") -> dict:
-    if not title.strip():
-        raise HTTPException(status_code=400, detail="The campaign needs a title")
-    if placement not in PLACEMENTS:
-        raise HTTPException(status_code=400, detail="Unknown placement")
-    if not content:
-        raise HTTPException(status_code=400, detail="The campaign needs an image or video")
-    end_date = _end_date(end_date)
+def _details(form: dict) -> dict:
+    """Validated campaign details from the CMS form."""
+    title = str(form.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="Enter the business or professional's name")
+    if len(title) > MAX_TITLE:
+        raise HTTPException(status_code=400, detail=f"The name is longer than {MAX_TITLE} characters")
+    category = str(form.get("category") or "")
+    if category not in CATEGORIES:
+        raise HTTPException(status_code=400, detail="Choose a category")
+    headline = " ".join(str(form.get("headline") or "").split())
+    if len(headline) > MAX_HEADLINE:
+        raise HTTPException(status_code=400, detail=f"The headline is longer than {MAX_HEADLINE} characters")
+    phone = str(form.get("phone") or "").strip()
+    if phone and not PHONE_RE.match(phone):
+        raise HTTPException(status_code=400, detail="The phone number is not valid")
+    email = str(form.get("email") or "").strip()
+    if email and not EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="The email address is not valid")
+    website = _website(str(form.get("website") or ""))
+    if not (phone or email or website):
+        raise HTTPException(status_code=400, detail="Add at least one way to reach them: website, phone or email")
+    return {
+        "title": title,
+        "category": category,
+        "headline": headline,
+        "contactName": str(form.get("contactName") or "").strip()[:80],
+        "phone": phone,
+        "email": email,
+        "website": website,
+        "targetUrl": "",
+        "zips": parse_zips(form.get("zips")),
+        "beneficiaryName": str(form.get("beneficiaryName") or "").strip()[:120],
+        "imageFit": "contain" if form.get("imageFit") == "contain" else "cover",
+        "endDate": _end_date(str(form.get("endDate") or "")),
+    }
 
+
+def create_ad(form: dict, content: bytes | None) -> dict:
+    fields = _details(form)
+    if not content:
+        raise HTTPException(status_code=400, detail="Add a photo or logo")
+    picture, _ = process_image(content)
     ad_id = f"ad-{int(time.time())}-{uuid.uuid4().hex[:6]}"
     record = {
-        "title": title.strip(),
-        **_store_media(content, filename, content_type, ad_id),
-        "targetUrl": normalize_url(target_url),
-        "beneficiaryName": beneficiary.strip(),
-        "placement": placement,
+        **fields,
+        **_store_media(picture, ad_id),
         "status": "active",
-        "endDate": end_date,
         "createdAt": int(time.time() * 1000),
     }
     doc_id = fd.fs_write("ads", ad_id, record)
     return _shape({"_id": doc_id, **record}, _today())
 
 
-def edit_ad(ad_id: str, *, title: str, target_url: str, beneficiary: str, placement: str,
-            end_date: str, content: bytes | None = None, filename: str = "",
-            content_type: str = "") -> dict:
-    """Edit a campaign's details; with ``content`` its image/video is replaced
-    (new media is saved first, the old one removed only after the record points
-    to the new one). Status and creation date are kept."""
+def edit_ad(ad_id: str, form: dict, content: bytes | None = None) -> dict:
+    """Edit a campaign; with ``content`` its picture is replaced (the new one is
+    saved first, the old one removed only after the record points to it).
+    Status and creation date are kept."""
     ad = _find(ad_id)
-    if not title.strip():
-        raise HTTPException(status_code=400, detail="The campaign needs a title")
-    if placement not in PLACEMENTS:
-        raise HTTPException(status_code=400, detail="Unknown placement")
-    fields = {
-        "title": title.strip(),
-        "targetUrl": normalize_url(target_url),
-        "beneficiaryName": beneficiary.strip(),
-        "placement": placement,
-        "endDate": _end_date(end_date),
-    }
+    fields = _details(form)
     if content:
-        fields.update(_store_media(content, filename, content_type, f"{ad_id}-{int(time.time())}"))
+        picture, _ = process_image(content)
+        fields.update(_store_media(picture, f"{ad_id}-{int(time.time())}"))
+    elif ad.get("mediaType") == "video" or not ad.get("mediaUrl"):
+        raise HTTPException(status_code=400, detail="Add a photo or logo")
     _patch(ad_id, fields)
     if content:
         _remove_media(ad)
     return _shape({**ad, **fields, "_id": ad_id}, _today())
 
 
-def update_ad(ad_id: str, *, status: str | None = None, placement: str | None = None,
-              end_date: str | None = None) -> None:
+def update_ad(ad_id: str, *, status: str | None = None, end_date: str | None = None) -> None:
     """Quick changes from a campaign card. A wrong id is an error (404), never a new record."""
     _require(ad_id)
     fields: dict = {}
@@ -239,26 +351,14 @@ def update_ad(ad_id: str, *, status: str | None = None, placement: str | None = 
         if status not in ("active", "inactive"):
             raise HTTPException(status_code=400, detail="status must be active or inactive")
         fields["status"] = status
-    if placement is not None:
-        if placement not in PLACEMENTS:
-            raise HTTPException(status_code=400, detail="Unknown placement")
-        fields["placement"] = placement
     if end_date is not None:
         fields["endDate"] = _end_date(end_date)
     if fields:
         _patch(ad_id, fields)
 
 
-def set_status(ad_id: str, status: str) -> None:
-    update_ad(ad_id, status=status)
-
-
-def set_placement(ad_id: str, placement: str) -> None:
-    update_ad(ad_id, placement=placement)
-
-
 def delete_ad(ad_id: str) -> None:
-    """Remove the campaign record (it leaves the map at once) and its media."""
+    """Remove the campaign record (it leaves the site at once) and its picture."""
     ad = _find(ad_id)
     fd.fs_delete("ads", ad_id)
     _remove_media(ad)

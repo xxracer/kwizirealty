@@ -1211,14 +1211,29 @@ def _admin_or_enterprise(request: Request, company_id: str) -> dict:
     return acct
 
 
-# ── ads ─────────────────────────────────────────────────────────────────────
+# ── ads (sponsored local professionals) ─────────────────────────────────────
+
+# Vercel refuses request bodies over ~4.5 MB; the CMS shrinks pictures in the
+# browser first, so this limit only stops a stray huge upload.
+AD_UPLOAD_MAX = 15 * 1024 * 1024
+
 
 @app.get("/api/ads")
-def api_ads():
-    """Campaigns live now — the map page renders them by placement. Never
-    cached, so a deactivated or deleted banner is gone on the next page load."""
+def api_ads(request: Request):
+    """Sponsored professionals for the selected areas: the campaigns serving
+    one of their ZIP codes, plus Houston-wide ones. Never cached, so a paused
+    or deleted campaign is gone on the next report."""
+    q = request.query_params
+    boundary = q.get("boundary") or ""
+    zips: list[str] = []
+    try:
+        ids = _selected_from_query(q)
+        if boundary in engine.RS_BOUNDARIES and ids:
+            zips = engine.zips_for_selection(boundary, engine.valid_poly_ids(boundary, ids[:400]))
+    except Exception as exc:  # noqa: BLE001 - sponsors are optional; never break the report
+        print(f"[ads] zip lookup failed: {exc}")
     return JSONResponse(
-        {"ads": ads.list_ads(active_only=True)},
+        {"zips": zips, "ads": ads.ads_for_zips(zips)},
         headers={"Cache-Control": "no-store"},
     )
 
@@ -1228,83 +1243,47 @@ def admin_ads_list(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
     return JSONResponse({
         "ads": ads.list_ads(),
-        "placements": ads.PLACEMENTS,
-        "recommended": {k: list(v) for k, v in ads.RECOMMENDED.items()},
+        "categories": ads.CATEGORIES,
+        "knownZips": ads.known_zips(),
     })
+
+
+async def _ad_form(request: Request) -> tuple[dict, bytes | None]:
+    form = await request.form()
+    media = form.get("media")
+    content = None
+    if media is not None and getattr(media, "filename", ""):
+        content = await media.read()
+        if len(content) > AD_UPLOAD_MAX:
+            raise HTTPException(status_code=400, detail="The picture is too large to upload")
+    fields = {k: form.get(k) for k in ("id", "title", "category", "headline", "contactName", "phone",
+                                       "email", "website", "zips", "beneficiaryName", "endDate", "imageFit")}
+    return {k: (str(v) if v is not None else "") for k, v in fields.items()}, content
 
 
 @app.post("/api/admin/ads")
 async def admin_ad_create(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
-    form = await request.form()
-    media = form.get("media")
-    if media is None:
-        return JSONResponse({"error": "Attach an image or video"}, status_code=400)
-    content = await media.read()
-    if len(content) > 100 * 1024 * 1024:
-        return JSONResponse({"error": "Media too large (100 MB max)"}, status_code=400)
-    return JSONResponse(ads.create_ad(
-        title=str(form.get("title") or ""),
-        target_url=str(form.get("targetUrl") or ""),
-        placement=str(form.get("placement") or "corner"),
-        content=content,
-        filename=media.filename or "ad.bin",
-        content_type=media.content_type or "",
-        beneficiary=str(form.get("beneficiaryName") or ""),
-        end_date=str(form.get("endDate") or ""),
-    ))
-
-
-@app.post("/api/admin/ads/status")
-async def admin_ad_status(request: Request):
-    admin.verify_admin(request.headers.get("authorization"))
-    body = await request.json()
-    ads.set_status(str(body.get("id") or ""), str(body.get("status") or "active"))
-    return JSONResponse({"ok": True})
-
-
-@app.post("/api/admin/ads/placement")
-async def admin_ad_placement(request: Request):
-    admin.verify_admin(request.headers.get("authorization"))
-    body = await request.json()
-    ads.set_placement(str(body.get("id") or ""), str(body.get("placement") or "corner"))
-    return JSONResponse({"ok": True})
+    form, content = await _ad_form(request)
+    return JSONResponse(ads.create_ad(form, content))
 
 
 @app.post("/api/admin/ads/edit")
 async def admin_ad_edit(request: Request):
-    """Edit a campaign's details; an attached file replaces its image/video."""
+    """Edit a campaign; an attached picture replaces the current one."""
     admin.verify_admin(request.headers.get("authorization"))
-    form = await request.form()
-    media = form.get("media")
-    content, filename, ctype = None, "", ""
-    if media is not None and getattr(media, "filename", ""):
-        content = await media.read()
-        if len(content) > 100 * 1024 * 1024:
-            return JSONResponse({"error": "Media too large (100 MB max)"}, status_code=400)
-        filename, ctype = media.filename or "ad.bin", media.content_type or ""
-    return JSONResponse(ads.edit_ad(
-        str(form.get("id") or ""),
-        title=str(form.get("title") or ""),
-        target_url=str(form.get("targetUrl") or ""),
-        beneficiary=str(form.get("beneficiaryName") or ""),
-        placement=str(form.get("placement") or "corner"),
-        end_date=str(form.get("endDate") or ""),
-        content=content or None,
-        filename=filename,
-        content_type=ctype,
-    ))
+    form, content = await _ad_form(request)
+    return JSONResponse(ads.edit_ad(form["id"], form, content))
 
 
 @app.post("/api/admin/ads/update")
 async def admin_ad_update(request: Request):
-    """Change status, placement and/or end date of an existing campaign."""
+    """Pause / resume a campaign or change its end date."""
     admin.verify_admin(request.headers.get("authorization"))
     body = await request.json()
     ads.update_ad(
         str(body.get("id") or ""),
         status=body.get("status"),
-        placement=body.get("placement"),
         end_date=body.get("endDate"),
     )
     return JSONResponse({"ok": True})

@@ -329,21 +329,8 @@ select[multiple] option { padding: .2rem .3rem; white-space: nowrap; overflow: h
 }
 .reset-btn:hover { color: #fff; }
 
-/* ── ads ────────────────────────────────────────────────────────────────── */
+/* ── map row ────────────────────────────────────────────────────────────── */
 .map-row { display: flex; gap: .75rem; align-items: stretch; }
-.ad-slot { position: relative; overflow: hidden; border-radius: .75rem; background: #0b0e14; border: 1px solid rgba(255,255,255,.08); }
-.ad-slot a { display: block; width: 100%; height: 100%; }
-.ad-slot img, .ad-slot video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ad-banner { width: 100%; max-width: 64rem; margin: .5rem auto; height: 96px; }
-@media (max-width: 640px) { .ad-banner { height: 72px; } }
-.ad-side { width: 180px; flex-shrink: 0; display: none; }
-@media (min-width: 1280px) { .ad-side { display: block; } }
-.ad-slot .sponsored {
-  position: absolute; top: .35rem; left: .35rem; z-index: 2; background: rgba(0,0,0,.65);
-  color: #d1d5db; font-size: 9px; font-weight: 700; letter-spacing: .05em;
-  text-transform: uppercase; padding: .15rem .4rem; border-radius: .25rem;
-}
-@media (max-width: 1279px) { #ad-left, #ad-right { display: none !important; } }
 
 /* Free plan: the map is readable but the filters are locked. */
 .plan-locked #sidebar .section,
@@ -369,22 +356,13 @@ select[multiple] option { padding: .2rem .3rem; white-space: nowrap; overflow: h
 .premium-locked { opacity: .35; pointer-events: none; position: relative; }
 
 /* ── map card ───────────────────────────────────────────────────────────── */
-/* The map fills the viewport by default. Each active banner takes ~96 px
-   from the height; the side skyscrapers take their width from the row. */
+/* The map fills the viewport (sponsors sit in the report, not around the map). */
 .map-card {
   position: relative; min-width: 0; flex: 1 1 auto;
   height: calc(100vh - 170px); min-height: 480px; max-height: none;
 }
 @media (max-width: 639px) {
   .map-card { height: calc(100vh - 235px); min-height: 420px; }
-}
-body.ads-top .map-card,
-body.ads-bottom .map-card { height: calc(100vh - 266px); }
-body.ads-top.ads-bottom .map-card { height: calc(100vh - 362px); }
-@media (max-width: 639px) {
-  body.ads-top .map-card,
-  body.ads-bottom .map-card { height: calc(100vh - 331px); }
-  body.ads-top.ads-bottom .map-card { height: calc(100vh - 427px); }
 }
 .map-shell {
   position: absolute; inset: 0; background: var(--panel);

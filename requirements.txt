@@ -8,3 +8,5 @@ requests>=2.31
 duckdb==1.5.6
 # Forecast card: Real_Stat's Prophet model (pulls in pandas).
 prophet>=1.1.5
+# Sponsored professionals: pictures (JPEG, PNG, TIFF, ...) are resized to WebP.
+pillow>=10.0
