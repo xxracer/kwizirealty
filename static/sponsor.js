@@ -19,10 +19,8 @@
     web: '<path d="M7 17 17 7"/><path d="M8 7h9v9"/>',
     phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
     mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>',
-    pin: '<path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
   };
   const telHref = (p) => 'tel:' + String(p).replace(/[^\d+]/g, '');
-  const zipText = (zips, max = 3) => (zips.length <= max ? zips.join(', ') : `${zips.slice(0, max).join(', ')} +${zips.length - max}`);
   const themeOf = (ad) => (THEMES[ad.theme] ? ad.theme : (CAT[ad.category] || CAT.other).theme);
 
   // The geometric corner on the right of every banner (grey facets + a stripe in the banner colour).
@@ -33,11 +31,10 @@
     <polygon class="f-white" points="0,0 6,0 40,46 0,100"/>
   </svg></span>`;
 
-  /** One professional's banner: picture · name / headline / category · contact · area · buttons. */
+  /** One professional's banner — only what the campaign fills in: picture · name / headline / category · contact · buttons.
+      The ZIPs a sponsor serves are never shown. */
   function card(ad) {
     const cat = CAT[ad.category] || CAT.other;
-    const serves = (ad.servesSelected && ad.servesSelected.length) ? ad.servesSelected : (ad.zips || []);
-    const area = serves.length ? `Serves ${esc(zipText(serves))}` : 'Serves all of Houston';
     const fit = ad.imageFit === 'contain' ? 'contain' : 'cover';
     const img = ad.mediaUrl
       ? `<img class="pro-img ${fit}" src="${esc(ad.mediaUrl)}" alt="" loading="lazy"/>`
@@ -46,14 +43,13 @@
     if (ad.website) actions.push(`<a class="pro-btn primary" href="${esc(ad.website)}" target="_blank" rel="noopener sponsored" data-pro-link="website" title="Visit website" aria-label="Visit ${esc(ad.title || '')} website"><span>Website</span> ${svg(ICON.web, 13)}</a>`);
     if (ad.phone) actions.push(`<a class="pro-btn icon" href="${esc(telHref(ad.phone))}" data-pro-link="phone" title="Call ${esc(ad.phone)}" aria-label="Call ${esc(ad.phone)}">${svg(ICON.phone, 14)}</a>`);
     if (ad.email) actions.push(`<a class="pro-btn icon" href="mailto:${esc(ad.email)}" target="_blank" rel="noopener" data-pro-link="email" title="Email ${esc(ad.email)}" aria-label="Email ${esc(ad.email)}">${svg(ICON.mail, 14)}</a>`);
-    const sub = [ad.contactName ? esc(ad.contactName) : '', area].filter(Boolean).join(' · ');
     return `<div class="pro-card theme-${themeOf(ad)}" data-cat="${esc(ad.category || 'other')}" data-id="${esc(ad.id || '')}">
       ${ART}
       ${img}
       <div class="pro-main">
         <h4 class="pro-name" title="${esc(ad.title || '')}">${esc(ad.title || 'Business name')}</h4>
         ${ad.headline ? `<p class="pro-headline" title="${esc(ad.headline)}">${esc(ad.headline)}</p>` : ''}
-        <p class="pro-line"><span class="pro-cat">${svg(cat.icon, 11)}${esc(cat.label)}</span><span class="pro-area">${svg(ICON.pin, 11)}${sub}</span></p>
+        <p class="pro-line"><span class="pro-cat">${svg(cat.icon, 11)}${esc(cat.label)}</span>${ad.contactName ? `<span class="pro-contact" title="${esc(ad.contactName)}">${esc(ad.contactName)}</span>` : ''}</p>
       </div>
       <div class="pro-actions">${actions.join('') || '<span class="pro-none">Add a website, phone or email</span>'}</div>
     </div>`;
@@ -66,11 +62,9 @@
     stop(host);
     const ads = ((data && data.ads) || []).slice();
     if (!ads.length) { host.hidden = true; host.innerHTML = ''; return; }
-    const zips = data.zips || [];
     host.innerHTML = `<div class="pros">
       <div class="pros-head">
         <span class="pros-title">Local professionals</span>
-        <span class="pros-sub">${zips.length ? `for ${esc(zipText(zips, 4))}` : 'in Houston'}</span>
         <span class="pros-tag" title="These professionals pay to be listed here">Sponsored</span>
       </div>
       <div class="pros-viewport"><div class="pros-track">${ads.map((a) => `<div class="pro-item">${card(a)}</div>`).join('')}</div></div>
