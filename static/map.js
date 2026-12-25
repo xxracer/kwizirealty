@@ -267,6 +267,7 @@
     const reportBtn = $('#tool-report');
     const locked = document.body.classList.contains('plan-locked');
     reportBtn.hidden = locked || state.selected.size === 0 || state.reportOpen;
+    scheduleSponsors();
     if (state.reportOpen) renderReport();
   }
 
@@ -453,6 +454,7 @@
       toast('Could not load the dataset. ' + (err.message || ''));
     } finally {
       setHeaderLoading(false);
+      scheduleSponsors();
     }
   }
 
@@ -610,7 +612,6 @@
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
     const data = await api('/api/report', params);
-    loadSponsors();
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats, data.current);
     loadMarketOverview();
@@ -2498,22 +2499,42 @@
   if (window.RESDOGS_ACCOUNT) applyAccount(window.RESDOGS_ACCOUNT);
 
   // ── sponsored local professionals ──────────────────────────────────────────
-  // Shown in the report for the selected areas' ZIP codes (Houston-wide ones
-  // when nothing matches); several for the same area rotate slowly.
+  // A slim strip above the map: the professionals serving the selected areas'
+  // ZIP codes (plus Houston-wide ones), or, with nothing selected, those set
+  // to show anyway. Several for the same area take turns slowly.
   let sponsorSeq = 0;
+  let sponsorTimer = null;
+  let sponsorKey = '';
+  function fitMapToSponsors() {
+    const host = document.getElementById('pros-strip');
+    const h = host && !host.hidden ? host.getBoundingClientRect().height + 12 : 0;
+    const prev = document.documentElement.style.getPropertyValue('--pros-h');
+    document.documentElement.style.setProperty('--pros-h', `${Math.round(h)}px`);
+    if (state.map && prev !== `${Math.round(h)}px`) setTimeout(() => state.map.resize(), 30);
+  }
   async function loadSponsors() {
     const host = document.getElementById('pros-strip');
     if (!host || !window.ResdogsSponsor) return;
+    const ids = selectedIds();
+    const key = `${state.boundary}|${ids.join('|')}`;
+    if (key === sponsorKey) return;                  // same selection: keep the rotation going
+    sponsorKey = key;
     const seq = ++sponsorSeq;
-    const params = new URLSearchParams({ boundary: state.boundary, selected: selectedIds().join('|') });
+    const params = new URLSearchParams({ boundary: state.boundary, selected: ids.join('|') });
     try {
       const data = await api('/api/ads', params);
       if (seq !== sponsorSeq) return;               // a newer selection already asked
-      window.ResdogsSponsor.strip(host, data);
+      window.ResdogsSponsor.strip(host, data, { layout: 'row' });
     } catch (err) {
-      if (seq === sponsorSeq) window.ResdogsSponsor.strip(host, { ads: [] });
+      if (seq === sponsorSeq) { window.ResdogsSponsor.strip(host, { ads: [] }); sponsorKey = ''; }
     }
+    fitMapToSponsors();
   }
+  function scheduleSponsors() {
+    clearTimeout(sponsorTimer);
+    sponsorTimer = setTimeout(loadSponsors, 450);
+  }
+  window.addEventListener('resize', () => { clearTimeout(window.__prosFit); window.__prosFit = setTimeout(fitMapToSponsors, 150); });
 
   // ── Hommie AI chat ─────────────────────────────────────────────────────────
   const chatState = { messages: [], busy: false, started: false };
@@ -3131,6 +3152,7 @@
     initRatings();
     initLayers();
     initMap();
+    scheduleSponsors();          // the "show anyway" banner does not wait for the map data
     initDrawCanvas();
     initChat();
     syncPinButtons();

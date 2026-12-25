@@ -30,9 +30,22 @@
       ? `<img class="pro-img ${fit}" src="${esc(ad.mediaUrl)}" alt="" loading="lazy"/>`
       : `<span class="pro-img empty">${svg(cat.icon, 22)}</span>`;
     const actions = [];
-    if (ad.website) actions.push(`<a class="pro-btn primary" href="${esc(ad.website)}" target="_blank" rel="noopener sponsored" data-pro-link="website">Website ${svg(ICON.web, 13)}</a>`);
+    if (ad.website) actions.push(`<a class="pro-btn primary" href="${esc(ad.website)}" target="_blank" rel="noopener sponsored" data-pro-link="website" title="Visit website" aria-label="Visit ${esc(ad.title || '')} website"><span>Website</span> ${svg(ICON.web, 13)}</a>`);
     if (ad.phone) actions.push(`<a class="pro-btn" href="${esc(telHref(ad.phone))}" data-pro-link="phone" title="Call ${esc(ad.phone)}">${svg(ICON.phone, 13)}<span>${esc(ad.phone)}</span></a>`);
     if (ad.email) actions.push(`<a class="pro-btn icon" href="mailto:${esc(ad.email)}" target="_blank" rel="noopener" data-pro-link="email" title="Email ${esc(ad.email)}" aria-label="Email ${esc(ad.email)}">${svg(ICON.mail, 14)}</a>`);
+    if (opts.row) {
+      // Slim banner card for the strip above the map: picture · who · actions.
+      const sub = [ad.contactName, area].filter(Boolean).map((x) => (x === area ? x : esc(x))).join(' · ');
+      return `<div class="pro-card row" data-cat="${esc(ad.category || 'other')}" data-id="${esc(ad.id || '')}">
+        ${img}
+        <div class="pro-main">
+          <h4 class="pro-name" title="${esc(ad.title || '')}">${esc(ad.title || 'Business name')}</h4>
+          <p class="pro-line"><span class="pro-cat">${svg(cat.icon, 11)}${esc(cat.label)}</span>${ad.headline ? `<span class="pro-headline">${esc(ad.headline)}</span>` : ''}</p>
+          <p class="pro-area">${svg(ICON.pin, 11)}${sub}</p>
+        </div>
+        <div class="pro-actions">${actions.join('') || '<span class="pro-none">Add a website, phone or email</span>'}</div>
+      </div>`;
+    }
     return `<div class="pro-card" data-cat="${esc(ad.category || 'other')}" data-id="${esc(ad.id || '')}">
       <div class="pro-top">
         ${img}
@@ -61,21 +74,22 @@
   const reduced = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /** Fill `host` with the strip for `data` = {zips, ads}; hides it when there is nothing to show. */
-  function strip(host, data) {
+  function strip(host, data, opts = {}) {
     stop(host);
+    const row = opts.layout === 'row';
     const ads = (data && data.ads) || [];
     if (!ads.length) { host.hidden = true; host.innerHTML = ''; return; }
     const zips = (data.zips || []);
     const groups = slots(ads);
-    host.innerHTML = `<div class="pros">
+    host.innerHTML = `<div class="pros${row ? ' row' : ''}">
       <div class="pros-head">
         <span class="pros-title">Local professionals</span>
-        <span class="pros-sub">${zips.length ? `for ${esc(zipText(zips, 4))}` : 'across Houston'}</span>
+        <span class="pros-sub">${zips.length ? `for ${esc(zipText(zips, 4))}` : (row ? 'in Houston' : 'across Houston')}</span>
         <span class="pros-tag" title="These professionals pay to be listed here">Sponsored</span>
       </div>
       <div class="pros-grid">${groups.map((g, gi) => `
         <div class="pro-slot" data-slot="${gi}" data-cat="${g.category}">
-          <div class="pro-stage">${card(g.pool[0])}</div>
+          <div class="pro-stage">${card(g.pool[0], { row })}</div>
           ${g.pool.length > 1 ? `<div class="pro-dots" role="tablist" aria-label="More ${esc((CAT[g.category] || CAT.other).label.toLowerCase())}s">${g.pool.map((a, i) => `<button type="button" class="pro-dot${i ? '' : ' on'}" data-i="${i}" aria-label="Show ${esc(a.title)}"></button>`).join('')}</div>` : ''}
         </div>`).join('')}
       </div>
@@ -90,7 +104,7 @@
         st.i = (i + g.pool.length) % g.pool.length;
         const stage = slot.querySelector('.pro-stage');
         const swap = () => {
-          stage.innerHTML = card(g.pool[st.i]);
+          stage.innerHTML = card(g.pool[st.i], { row });
           slot.querySelectorAll('.pro-dot').forEach((d, k) => d.classList.toggle('on', k === st.i));
           stage.classList.remove('out');
         };
