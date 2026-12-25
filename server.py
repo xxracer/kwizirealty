@@ -1249,6 +1249,31 @@ async def admin_ad_placement(request: Request):
     return JSONResponse({"ok": True})
 
 
+@app.post("/api/admin/ads/edit")
+async def admin_ad_edit(request: Request):
+    """Edit a campaign's details; an attached file replaces its image/video."""
+    admin.verify_admin(request.headers.get("authorization"))
+    form = await request.form()
+    media = form.get("media")
+    content, filename, ctype = None, "", ""
+    if media is not None and getattr(media, "filename", ""):
+        content = await media.read()
+        if len(content) > 100 * 1024 * 1024:
+            return JSONResponse({"error": "Media too large (100 MB max)"}, status_code=400)
+        filename, ctype = media.filename or "ad.bin", media.content_type or ""
+    return JSONResponse(ads.edit_ad(
+        str(form.get("id") or ""),
+        title=str(form.get("title") or ""),
+        target_url=str(form.get("targetUrl") or ""),
+        beneficiary=str(form.get("beneficiaryName") or ""),
+        placement=str(form.get("placement") or "corner"),
+        end_date=str(form.get("endDate") or ""),
+        content=content or None,
+        filename=filename,
+        content_type=ctype,
+    ))
+
+
 @app.post("/api/admin/ads/update")
 async def admin_ad_update(request: Request):
     """Change status, placement and/or end date of an existing campaign."""

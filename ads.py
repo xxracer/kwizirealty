@@ -102,22 +102,13 @@ def _require(ad_id: str) -> None:
         raise HTTPException(status_code=400, detail="Missing campaign id")
 
 
-def create_ad(title: str, target_url: str, placement: str, content: bytes,
-              filename: str, content_type: str, beneficiary: str = "",
-              end_date: str = "") -> dict:
-    if not title.strip():
-        raise HTTPException(status_code=400, detail="The campaign needs a title")
-    if placement not in PLACEMENTS:
-        raise HTTPException(status_code=400, detail="Unknown placement")
-    if not content:
-        raise HTTPException(status_code=400, detail="The campaign needs an image or video")
-    end_date = _end_date(end_date)
-
+def _store_media(content: bytes, filename: str, content_type: str, key: str) -> dict:
+    """Save campaign media under ``key``; returns the record's media fields.
+    Each upload gets its own key, so a replaced image is never served from a
+    browser's cache of the old one."""
     ext = (filename.rsplit(".", 1)[-1] if "." in filename else "bin").lower()[:8]
-    media_type = "video" if content_type.startswith("video/") else "image"
-    ad_id = f"ad-{int(time.time())}-{uuid.uuid4().hex[:6]}"
+    media_type = "video" if (content_type or "").startswith("video/") else "image"
     object_path = ""
-    media_url = ""
     # PRIMARY: the media lives in MotherDuck (Firebase Storage can be down/402).
     try:
         import md_data
@@ -130,19 +121,78 @@ def create_ad(title: str, target_url: str, placement: str, content: bytes,
         con.execute(
             "INSERT OR REPLACE INTO ad_media (ad_id, content_type, data, created_at) "
             "VALUES (?, ?, ?, now())",
-            [ad_id, content_type or "application/octet-stream", content],
+            [key, content_type or "application/octet-stream", content],
         )
-        media_url = f"/api/ad-media/{ad_id}"
+        media_url = f"/api/ad-media/{key}"
     except Exception:  # noqa: BLE001 - fall back to Storage
         object_path = f"ads/{int(time.time())}-{uuid.uuid4().hex[:8]}.{ext}"
         _upload_object(object_path, content, content_type or "application/octet-stream")
         media_url = _set_download_token(object_path)
+    return {"mediaUrl": media_url, "mediaPath": object_path, "mediaType": media_type}
 
+
+def _remove_media(ad: dict) -> None:
+    """Best-effort removal of a campaign's stored media (MotherDuck row and/or Storage object)."""
+    url = str(ad.get("mediaUrl") or "")
+    key = url.rsplit("/", 1)[-1] if url.startswith("/api/ad-media/") else ""
+    if key:
+        try:
+            import md_data
+
+            md_data._connection().execute("DELETE FROM ad_media WHERE ad_id = ?", [key])
+        except Exception:  # noqa: BLE001
+            pass
+    path = ad.get("mediaPath")
+    if path:
+        bucket = _storage_bucket()
+        obj = (
+            "https://storage.googleapis.com/storage/v1/b/"
+            + urllib.parse.quote(bucket, safe="")
+            + "/o/"
+            + urllib.parse.quote(path, safe="")
+        )
+        try:
+            req = urllib.request.Request(
+                obj, headers={"Authorization": f"Bearer {fd.token()}"}, method="DELETE"
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                r.read()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _find(ad_id: str) -> dict:
+    _require(ad_id)
+    ad = next((a for a in list_ads() if a["id"] == ad_id), None)
+    if ad is None:
+        raise HTTPException(status_code=404, detail="Campaign not found (it may have been deleted)")
+    return ad
+
+
+def _patch(ad_id: str, fields: dict) -> None:
+    try:
+        fd.fs_write("ads", ad_id, fields, merge=True, must_exist=True)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 400):
+            raise HTTPException(status_code=404, detail="Campaign not found (it may have been deleted)") from None
+        raise
+
+
+def create_ad(title: str, target_url: str, placement: str, content: bytes,
+              filename: str, content_type: str, beneficiary: str = "",
+              end_date: str = "") -> dict:
+    if not title.strip():
+        raise HTTPException(status_code=400, detail="The campaign needs a title")
+    if placement not in PLACEMENTS:
+        raise HTTPException(status_code=400, detail="Unknown placement")
+    if not content:
+        raise HTTPException(status_code=400, detail="The campaign needs an image or video")
+    end_date = _end_date(end_date)
+
+    ad_id = f"ad-{int(time.time())}-{uuid.uuid4().hex[:6]}"
     record = {
         "title": title.strip(),
-        "mediaUrl": media_url,
-        "mediaPath": object_path,
-        "mediaType": media_type,
+        **_store_media(content, filename, content_type, ad_id),
         "targetUrl": normalize_url(target_url),
         "beneficiaryName": beneficiary.strip(),
         "placement": placement,
@@ -154,9 +204,35 @@ def create_ad(title: str, target_url: str, placement: str, content: bytes,
     return _shape({"_id": doc_id, **record}, _today())
 
 
+def edit_ad(ad_id: str, *, title: str, target_url: str, beneficiary: str, placement: str,
+            end_date: str, content: bytes | None = None, filename: str = "",
+            content_type: str = "") -> dict:
+    """Edit a campaign's details; with ``content`` its image/video is replaced
+    (new media is saved first, the old one removed only after the record points
+    to the new one). Status and creation date are kept."""
+    ad = _find(ad_id)
+    if not title.strip():
+        raise HTTPException(status_code=400, detail="The campaign needs a title")
+    if placement not in PLACEMENTS:
+        raise HTTPException(status_code=400, detail="Unknown placement")
+    fields = {
+        "title": title.strip(),
+        "targetUrl": normalize_url(target_url),
+        "beneficiaryName": beneficiary.strip(),
+        "placement": placement,
+        "endDate": _end_date(end_date),
+    }
+    if content:
+        fields.update(_store_media(content, filename, content_type, f"{ad_id}-{int(time.time())}"))
+    _patch(ad_id, fields)
+    if content:
+        _remove_media(ad)
+    return _shape({**ad, **fields, "_id": ad_id}, _today())
+
+
 def update_ad(ad_id: str, *, status: str | None = None, placement: str | None = None,
               end_date: str | None = None) -> None:
-    """Change an existing campaign. A wrong id is an error (404), never a new record."""
+    """Quick changes from a campaign card. A wrong id is an error (404), never a new record."""
     _require(ad_id)
     fields: dict = {}
     if status is not None:
@@ -169,14 +245,8 @@ def update_ad(ad_id: str, *, status: str | None = None, placement: str | None = 
         fields["placement"] = placement
     if end_date is not None:
         fields["endDate"] = _end_date(end_date)
-    if not fields:
-        return
-    try:
-        fd.fs_write("ads", ad_id, fields, merge=True, must_exist=True)
-    except urllib.error.HTTPError as exc:
-        if exc.code in (404, 400):
-            raise HTTPException(status_code=404, detail="Campaign not found (it may have been deleted)") from None
-        raise
+    if fields:
+        _patch(ad_id, fields)
 
 
 def set_status(ad_id: str, status: str) -> None:
@@ -189,31 +259,6 @@ def set_placement(ad_id: str, placement: str) -> None:
 
 def delete_ad(ad_id: str) -> None:
     """Remove the campaign record (it leaves the map at once) and its media."""
-    _require(ad_id)
-    ad = next((a for a in list_ads() if a["id"] == ad_id), None)
-    if ad is None:
-        raise HTTPException(status_code=404, detail="Campaign not found (it may have been deleted)")
+    ad = _find(ad_id)
     fd.fs_delete("ads", ad_id)
-    try:
-        import md_data
-
-        md_data._connection().execute("DELETE FROM ad_media WHERE ad_id = ?", [ad_id])
-    except Exception:  # noqa: BLE001
-        pass
-    path = (ad or {}).get("mediaPath")
-    if path:
-        bucket = _storage_bucket()
-        url = (
-            "https://storage.googleapis.com/storage/v1/b/"
-            + urllib.parse.quote(bucket, safe="")
-            + "/o/"
-            + urllib.parse.quote(path, safe="")
-        )
-        try:
-            req = urllib.request.Request(
-                url, headers={"Authorization": f"Bearer {fd.token()}"}, method="DELETE"
-            )
-            with urllib.request.urlopen(req, timeout=60) as r:
-                r.read()
-        except Exception:  # noqa: BLE001
-            pass
+    _remove_media(ad)
