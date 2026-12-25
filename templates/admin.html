@@ -799,7 +799,7 @@
         </div>
 
         <form id="ad-form" class="card2 hidden" style="padding:1.4rem">
-          <h4 style="margin:0 0 1rem;font-weight:600">Create New Ad Campaign</h4>
+          <h4 id="ad-form-title" style="margin:0 0 1rem;font-weight:600">Create New Ad Campaign</h4>
           <div class="grid2">
             <div><span class="label">Campaign Title</span><input id="ad-title" type="text" placeholder="e.g. Summer Sale 2026"/></div>
             <div><span class="label">Name of Beneficiary</span><input id="ad-beneficiary" type="text" placeholder="e.g. Susy"/></div>
@@ -2125,11 +2125,51 @@
     $('ad-preview-wrap').classList.remove('hidden');
   });
 
+  // The form creates a campaign, or edits one when adEditing holds a campaign.
+  let adEditing = null;
+  function resetAdForm() {
+    adEditing = null;
+    $('ad-form-title').textContent = 'Create New Ad Campaign';
+    $('ad-create').textContent = 'Create Campaign';
+    $('ad-title').value = ''; $('ad-beneficiary').value = ''; $('ad-url').value = ''; $('ad-end').value = '';
+    $('ad-placement').value = 'corner'; paintSizeBox();
+    $('ad-file').value = ''; $('ad-file-label').textContent = 'Click to browse or drag file here';
+    $('ad-preview-wrap').classList.add('hidden'); $('ad-preview').innerHTML = '';
+    $('ad-msg').textContent = '';
+  }
+  function closeAdForm() {
+    $('ad-form').classList.add('hidden'); $('ad-new').textContent = '＋ New Campaign';
+    resetAdForm();
+  }
+  function openAdEdit(a) {
+    resetAdForm();
+    adEditing = a;
+    $('ad-form-title').textContent = `Edit Campaign — ${a.title || 'Untitled'}`;
+    $('ad-create').textContent = 'Save Changes';
+    $('ad-title').value = a.title || ''; $('ad-beneficiary').value = a.beneficiaryName || '';
+    $('ad-url').value = a.targetUrl || ''; $('ad-end').value = a.endDate || '';
+    $('ad-placement').value = a.placement || 'corner'; paintSizeBox();
+    $('ad-file-label').textContent = a.broken ? 'Click to browse or drag file here' : 'Keep the current image/video — or choose a new file to replace it';
+    if (!a.broken) {
+      const [w, h] = SIZE[a.placement] || SIZE.corner;
+      const prev = $('ad-preview');
+      prev.style.aspectRatio = `${w} / ${h}`; prev.style.maxWidth = w <= 200 ? '200px' : '100%'; prev.style.width = '100%';
+      prev.innerHTML = a.mediaType === 'video'
+        ? `<video src="${esc(a.mediaUrl)}" autoplay loop muted playsinline style="width:100%;height:100%;object-fit:cover"></video>`
+        : `<img src="${esc(a.mediaUrl)}" alt="" style="width:100%;height:100%;object-fit:cover"/>`;
+      $('ad-preview-wrap').classList.remove('hidden');
+    }
+    $('ad-form').classList.remove('hidden'); $('ad-new').textContent = '✕ Cancel';
+    $('ad-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('ad-title').focus({ preventScroll: true });
+  }
+
   $('ad-new').addEventListener('click', () => {
-    const open = $('ad-form').classList.toggle('hidden');
-    $('ad-new').textContent = open ? '＋ New Campaign' : '✕ Cancel';
+    if (!$('ad-form').classList.contains('hidden')) { closeAdForm(); return; }
+    resetAdForm();
+    $('ad-form').classList.remove('hidden'); $('ad-new').textContent = '✕ Cancel';
   });
-  $('ad-cancel').addEventListener('click', () => { $('ad-form').classList.add('hidden'); $('ad-new').textContent = '＋ New Campaign'; });
+  $('ad-cancel').addEventListener('click', closeAdForm);
 
   function toast(message, type = 'success') {
     const el = document.createElement('div');
@@ -2171,6 +2211,7 @@
   async function loadAds() {
     try {
       const { ads = [] } = await api('/api/admin/ads');
+      const byId = new Map(ads.map((a) => [String(a.id || a._id), a]));
       $('ads-list').innerHTML = ads.length ? ads.map((a) => {
         const id = esc(a.id || a._id);
         const [w, h] = SIZE[a.placement] || SIZE.corner;
@@ -2200,7 +2241,10 @@
             <p class="muted" style="font-size:.65rem;margin:0">Ideal size: <span class="purple">${w} × ${h} px</span></p>
             <div class="foot">
               ${a.broken ? '<span></span>' : `<button class="btn ${a.status === 'active' ? 'ghost' : 'emerald'}" data-toggle="${id}" data-to="${a.status === 'active' ? 'inactive' : 'active'}">${a.status === 'active' ? 'Pause' : 'Set Active'}</button>`}
-              <button class="btn danger" data-adel="${id}" title="Delete campaign">🗑 Delete</button>
+              <span style="display:flex;gap:.4rem">
+                <button class="btn ghost" data-aedit="${id}" title="Edit title, link, placement, dates or media">✎ Edit</button>
+                <button class="btn danger" data-adel="${id}" title="Delete campaign">🗑 Delete</button>
+              </span>
             </div>
           </div></div>`;
       }).join('') : '<div class="card2" style="grid-column:1/-1;text-align:center;color:#6b7280">No advertising campaigns yet. Click “New Campaign” to create one.</div>';
@@ -2209,6 +2253,9 @@
         b.disabled = true;
         adAction('/api/admin/ads/update', { id: b.dataset.toggle, status: b.dataset.to },
           b.dataset.to === 'active' ? 'Campaign is live on the map.' : 'Campaign paused — removed from the map.');
+      }));
+      document.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => {
+        const a = byId.get(b.dataset.aedit); if (a) openAdEdit(a);
       }));
       document.querySelectorAll('[data-adel]').forEach((b) => b.addEventListener('click', () => {
         if (!confirm('Delete this campaign? It is removed from the map and cannot be restored.')) return;
@@ -2228,26 +2275,26 @@
     e.preventDefault();
     const msg = $('ad-msg');
     const file = $('ad-file').files[0];
+    const editing = adEditing;
     if (!$('ad-title').value.trim()) { msg.className = 'err'; msg.textContent = 'Give the campaign a title.'; return; }
-    if (!file) { msg.className = 'err'; msg.textContent = 'Choose an image or video.'; return; }
-    if (file.size > 20 * 1024 * 1024) { msg.className = 'err'; msg.textContent = 'The file is over 20 MB.'; return; }
-    msg.className = 'warn'; msg.textContent = 'Uploading…';
+    if (!file && (!editing || editing.broken)) { msg.className = 'err'; msg.textContent = 'Choose an image or video.'; return; }
+    if (file && file.size > 20 * 1024 * 1024) { msg.className = 'err'; msg.textContent = 'The file is over 20 MB.'; return; }
+    msg.className = 'warn'; msg.textContent = file ? 'Uploading…' : 'Saving…';
     $('ad-create').disabled = true;
     try {
       const fd = new FormData();
+      if (editing) fd.append('id', editing.id || editing._id);
       fd.append('title', $('ad-title').value);
       fd.append('beneficiaryName', $('ad-beneficiary').value);
       fd.append('targetUrl', $('ad-url').value);
       fd.append('placement', $('ad-placement').value);
       fd.append('endDate', $('ad-end').value);
-      fd.append('media', file);
-      await api('/api/admin/ads', { method: 'POST', body: fd });
-      msg.className = 'ok'; msg.textContent = '';
-      toast('Campaign created — it is live on the map.');
-      $('ad-title').value = ''; $('ad-beneficiary').value = ''; $('ad-url').value = ''; $('ad-end').value = '';
-      $('ad-file').value = ''; $('ad-file-label').textContent = 'Click to browse or drag file here';
-      $('ad-preview-wrap').classList.add('hidden');
-      $('ad-form').classList.add('hidden'); $('ad-new').textContent = '＋ New Campaign';
+      if (file) fd.append('media', file);
+      const saved = await api(editing ? '/api/admin/ads/edit' : '/api/admin/ads', { method: 'POST', body: fd });
+      toast(editing
+        ? (saved.live ? 'Changes saved — the map shows them on its next load.' : 'Changes saved.')
+        : 'Campaign created — it is live on the map.');
+      closeAdForm();
       loadAds();
     } catch (err) { msg.className = 'err'; msg.textContent = String(err.message || err); }
     $('ad-create').disabled = false;
