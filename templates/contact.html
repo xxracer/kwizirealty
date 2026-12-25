@@ -1,0 +1,111 @@
+{% extends "_doc_base.html" %}
+{% block title %}Contact Us{% endblock %}
+{% block description %}Send a question or request to the RESDOGS team.{% endblock %}
+{% block head %}
+{% if turnstile_site_key %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
+{% endblock %}
+{% block style %}
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .9rem; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  form { display: flex; flex-direction: column; gap: .9rem; }
+  label { display: flex; flex-direction: column; gap: .35rem; font-size: .78rem; font-weight: 700; color: var(--fg-2); }
+  label small { font-weight: 400; color: var(--fg-muted); }
+  input, select, textarea { padding: .65rem .8rem; border-radius: .6rem; border: 1px solid rgb(var(--ink) / .15);
+    background: rgb(var(--ink) / .04); color: var(--fg-strong); font-size: .92rem; outline: none; font-family: inherit; }
+  select option { color: #111; }
+  textarea { min-height: 10rem; resize: vertical; line-height: 1.5; }
+  input:focus, select:focus, textarea:focus { border-color: #3b82f6; }
+  .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .count { font-weight: 400; color: var(--fg-muted); font-size: .72rem; text-align: right; }
+  .note { font-size: .88rem; }
+  .note.ok { color: var(--t-green); } .note.err { color: var(--t-rose); }
+  .done { text-align: center; padding: 2.5rem 1rem; }
+  .done .ic { font-size: 2.2rem; }
+  .hidden { display: none !important; }
+{% endblock %}
+{% block content %}
+<article class="doc">
+  <h1>Contact Us</h1>
+  <p class="meta">Questions, account help, data corrections, advertising or privacy requests. We usually reply within two business days.</p>
+
+  <div id="sent" class="box done hidden">
+    <div class="ic">✉️</div>
+    <h2 style="margin:.5rem 0">Thanks, your message was sent</h2>
+    <p>We'll reply to <b id="sent-email"></b>.</p>
+    <p><a class="btn ghost" href="/map">Back to the map</a></p>
+  </div>
+
+  <form id="f-contact" class="box" novalidate>
+    <div class="grid">
+      <label>Name<input id="c-name" maxlength="80" autocomplete="name" required/></label>
+      <label>Email<input id="c-email" type="email" maxlength="254" autocomplete="email" required/></label>
+      <label><span>Phone <small>(optional)</small></span><input id="c-phone" type="tel" maxlength="40" autocomplete="tel"/></label>
+      <label>Topic
+        <select id="c-topic">
+          {% for key, label in topics.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <label>Message<textarea id="c-message" maxlength="5000" required placeholder="How can we help?"></textarea>
+      <span class="count" id="c-count">0 / 5000</span></label>
+    <!-- Humans never see or fill this field; bots do. -->
+    <div class="hp" aria-hidden="true"><label>Website<input id="c-website" tabindex="-1" autocomplete="off"/></label></div>
+    {% if turnstile_site_key %}<div class="cf-turnstile" id="c-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="auto"></div>{% endif %}
+    <p style="margin:0;font-size:.78rem;color:var(--fg-muted)">We use what you send only to answer you. See the <a href="/privacy">Privacy Policy</a>.</p>
+    <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap">
+      <button class="btn" type="submit" id="c-send">Send message</button>
+      <span class="note" id="c-note"></span>
+    </div>
+  </form>
+</article>
+{% endblock %}
+{% block script %}
+<script type="module" src="/static/account.js?v={{ v }}"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var params = new URLSearchParams(location.search);
+  if (params.get('topic') && $('c-topic').querySelector('option[value="' + params.get('topic') + '"]')) $('c-topic').value = params.get('topic');
+  // Signed in: fill in what we know.
+  window.addEventListener('resdogs:account', function (e) {
+    var a = e.detail || {};
+    if (!a.signedIn) return;
+    if (!$('c-name').value) $('c-name').value = a.name || '';
+    if (!$('c-email').value) $('c-email').value = a.email || '';
+  });
+  $('c-message').addEventListener('input', function () { $('c-count').textContent = $('c-message').value.length + ' / 5000'; });
+  function note(t, ok) { $('c-note').textContent = t || ''; $('c-note').className = 'note' + (t ? (ok ? ' ok' : ' err') : ''); }
+  $('f-contact').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var body = {
+      name: $('c-name').value.trim(), email: $('c-email').value.trim(), phone: $('c-phone').value.trim(),
+      topic: $('c-topic').value, message: $('c-message').value.trim(), website: $('c-website').value,
+    };
+    if (!body.name) return note('Enter your name.');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(body.email)) return note('Enter a valid email address so we can reply.');
+    if (body.message.length < 10) return note('Please write a little more (at least 10 characters).');
+    var ts = document.querySelector('#c-turnstile [name="cf-turnstile-response"]');
+    if ($('c-turnstile')) {
+      body.turnstile = ts ? ts.value : '';
+      if (!body.turnstile) return note("Please complete the 'I am human' check.");
+    }
+    $('c-send').disabled = true; note('Sending…', true);
+    try {
+      var headers = { 'Content-Type': 'application/json' };
+      var t = window.RESDOGS_AUTH ? await window.RESDOGS_AUTH.token() : null;
+      if (t) headers.Authorization = 'Bearer ' + t;
+      var res = await fetch('/api/contact', { method: 'POST', headers: headers, body: JSON.stringify(body) });
+      var out = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(out.detail || ('HTTP ' + res.status));
+      $('sent-email').textContent = body.email;
+      $('f-contact').classList.add('hidden');
+      $('sent').classList.remove('hidden');
+    } catch (err) {
+      note(err.message || 'Could not send it. Please try again.');
+      if (window.turnstile) window.turnstile.reset();
+      $('c-send').disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

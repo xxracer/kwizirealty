@@ -12,8 +12,13 @@
   'use strict';
 
   const B = window.RESDOGS;
+  // Guests (and accounts whose email is not verified) see Zip Codes only.
+  // account.js remembers a verified member in localStorage, so a member's
+  // first view does not have to wait for Firebase to pick the boundary.
+  const GUEST_BOUNDARY = 'zipcodes';
+  const memberHint = (() => { try { return localStorage.getItem('resdogs-member') === '1'; } catch (err) { return false; } })();
   const state = {
-    boundary: B.defaultBoundary,
+    boundary: memberHint ? B.defaultBoundary : GUEST_BOUNDARY,
     metric: B.defaultMetric,
     period: B.defaultPeriod,
     metricValues: {},       // {poly_id: {value, count}} — polygons with data
@@ -42,6 +47,15 @@
   };
   state.draft.period = state.period;
   state.applied.period = state.period;
+  // Resolves once the first boundary + values are on the map.
+  let resolveMapReady;
+  const mapReady = new Promise((r) => { resolveMapReady = r; });
+  // Resolves with the first account account.js publishes (guest after 6 s).
+  const accountReady = new Promise((resolve) => {
+    if (window.RESDOGS_ACCOUNT) { resolve(window.RESDOGS_ACCOUNT); return; }
+    window.addEventListener('resdogs:account', (e) => resolve(e.detail), { once: true });
+    setTimeout(() => resolve(null), 6000);
+  });
 
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
@@ -121,10 +135,26 @@
     params.set('period', state.period);
     return params;
   }
-  async function api(path, params) {
+  async function authHeaders() {
+    const auth = window.RESDOGS_AUTH;
+    const token = auth ? await auth.token() : null;
+    return token ? { Authorization: 'Bearer ' + token } : {};
+  }
+  async function api(path, params, opts) {
     const url = path + (params ? '?' + params.toString() : '');
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(path + ' HTTP ' + res.status);
+    const o = opts || {};
+    const res = await fetch(url, {
+      method: o.method || 'GET',
+      body: o.body,
+      headers: { ...(o.body ? { 'Content-Type': 'application/json' } : {}), ...(await authHeaders()) },
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.json()).detail || ''; } catch (err) { /* not JSON */ }
+      const err = new Error(detail || (path + ' HTTP ' + res.status));
+      err.status = res.status;
+      throw err;
+    }
     return res.json();
   }
 
@@ -1983,8 +2013,17 @@
 
   function initBoundary() {
     $$('#boundary-seg .seg-btn').forEach((b) => b.addEventListener('click', () => {
-      if (state.boundary === b.dataset.boundary) return;
-      state.boundary = b.dataset.boundary;
+      const key = b.dataset.boundary;
+      if (key !== GUEST_BOUNDARY && !isMember()) {
+        const name = (B.boundaries.find((x) => x.key === key) || {}).name || 'This boundary';
+        openRegister(key === 'areas'
+          ? 'Custom Areas are the selections you save to your account.'
+          : `${name} are available with a free account.`);
+        return;
+      }
+      if (key === 'areas') { openSavedAreas(); return; }
+      if (state.boundary === key) return;
+      state.boundary = key;
       state.selected.clear();
       $$('#boundary-seg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
       refreshAll();
@@ -2217,7 +2256,7 @@
       syncPropertyTypeSelect();
       state.period = B.defaultPeriod;
       state.metric = B.defaultMetric;
-      state.boundary = B.defaultBoundary;
+      state.boundary = isMember() ? B.defaultBoundary : GUEST_BOUNDARY;
       state.selected.clear();
       state.reportOpen = false;
       $('#report').hidden = true;
@@ -2465,19 +2504,35 @@
   // ── plan gating ───────────────────────────────────────────────────────────
   const PREMIUM_BOUNDARIES = new Set(['highschools', 'elementary', 'middle', 'neighborhoods']);
 
+  function isMember() {
+    return !!(state.account && state.account.access === 'member');
+  }
+
   function applyAccount(account) {
-    state.account = account || { signedIn: false, plan: 'free' };
-    const plan = state.account.plan || 'free';
+    state.account = account || { signedIn: false, plan: 'free', access: 'guest' };
+    const a = state.account;
+    const plan = a.plan || 'free';
+    const member = isMember();
     // THE OWNER'S SWITCH WINS: with user management OFF (gateEnabled false)
-    // the map is open to everyone, signed in or not.
-    const gateOn = state.account.gateEnabled !== false;
-    const locked = gateOn && (!state.account.signedIn || plan === 'free');
+    // every member gets the full map. Guests are limited to Zip Codes either way.
+    const gateOn = a.gateEnabled !== false;
+    const locked = gateOn && member && plan === 'free';
     document.body.classList.toggle('plan-locked', locked);
+    document.body.classList.toggle('guest', !member);
 
     const signin = $('#signin-btn');
-    if (signin) signin.hidden = !!state.account.signedIn;
+    if (signin) signin.hidden = !!a.signedIn;
     const banner = $('#plan-banner');
-    if (banner) banner.hidden = !locked;
+    if (banner) {
+      banner.hidden = member;
+      const unverified = a.access === 'unverified';
+      $('#plan-banner-title').textContent = unverified ? 'Verify your email' : 'Free preview: Zip Codes';
+      $('#plan-banner-text').textContent = unverified
+        ? `We sent a link to ${a.email}. Once it's verified, every boundary and saved areas unlock.`
+        : 'Filters, reports and map layers work on Zip Codes. Create a free account to unlock subdivisions, school zones and neighborhoods, and to save your areas.';
+      $('#plan-banner-cta').hidden = unverified;
+      $('#plan-banner-alt').hidden = unverified;
+    }
     if (locked) {
       $('#apply-filters').hidden = true;
       $('#tool-report').hidden = true;
@@ -2485,30 +2540,49 @@
       syncSelection();
     }
 
-    // Basic keeps the map + filters; the school / neighborhood boundaries and
-    // the extra layers are Premium and above.
-    const basic = plan === 'basic';
+    // Guests: every boundary but Zip Codes shows a lock and opens the sign-up
+    // prompt. Basic (only with the switch on) keeps the map + filters; the
+    // school / neighborhood boundaries and the extra layers are Premium.
+    const basic = member && plan === 'basic';
     $$('#boundary-seg .seg-btn').forEach((b) => {
-      const premium = PREMIUM_BOUNDARIES.has(b.dataset.boundary);
+      const key = b.dataset.boundary;
+      const guestLock = !member && key !== GUEST_BOUNDARY;
+      const premium = PREMIUM_BOUNDARIES.has(key);
+      b.classList.toggle('guest-locked', guestLock);
       b.classList.toggle('premium-locked', basic && premium);
-      b.title = basic && premium ? 'Premium plan required' : '';
+      b.title = guestLock ? 'Free account required' : (basic && premium ? 'Premium plan required' : '');
     });
     $$('#layer-sales, #layer-rentals, #layer-flood').forEach((b) => {
       b.classList.toggle('premium-locked', basic);
       b.title = basic ? 'Premium plan required' : '';
     });
+    $('#btn-save').classList.toggle('guest-locked', !member);
 
-    // Account menu: who is signed in, the Day / Night switch, and the
-    // account page (or sign-in).
+    // Signed out (or not verified) while on a members-only boundary: back to Zip Codes.
+    if (!member && state.boundary !== GUEST_BOUNDARY) {
+      state.boundary = GUEST_BOUNDARY;
+      state.selected.clear();
+      $$('#boundary-seg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.boundary === GUEST_BOUNDARY));
+      if (state.loadedBoundary) refreshAll();
+    }
+
+    // Header: the username once signed in; the menu holds the profile,
+    // saved areas, the Day / Night switch and sign-out.
     const acctBtn = $('#btn-account');
     const acctMenu = $('#acct-menu');
     if (acctBtn && acctMenu) {
-      const a = state.account;
-      const planName = { free: 'Free', basic: 'Basic', premium: 'Premium', enterprise: 'Enterprise' }[a.plan] || a.plan || 'Free';
-      $('#acct-who').textContent = a.signedIn ? `${a.email || 'Signed in'} · ${planName}` : 'Not signed in';
-      const link = $('#acct-settings');
-      link.textContent = a.signedIn ? 'Account & settings' : 'Sign in';
-      link.href = a.signedIn ? '/admin#settings' : '/login?next=/map';
+      const display = a.signedIn ? (a.username || a.name || (a.email || '').split('@')[0] || 'Account') : 'Account';
+      $('#acct-label').textContent = display;
+      acctBtn.title = a.signedIn ? `Signed in as ${a.email}` : 'My Account';
+      const planName = { free: 'Free', basic: 'Basic', premium: 'Premium', enterprise: 'Enterprise' }[plan] || 'Free';
+      const shownPlan = a.gateEnabled === false && !a.isAdmin ? 'Free' : planName;
+      $('#acct-who').innerHTML = a.signedIn
+        ? `<b>${escapeHtml(a.name || display)}</b><span>${escapeHtml(a.email || '')}</span><span>${a.isAdmin ? 'Administrator' : shownPlan + ' account'}${a.access === 'unverified' ? ' · <em>email not verified</em>' : ''}</span>`
+        : 'Not signed in';
+      $('#acct-guest').hidden = !!a.signedIn;
+      $('#acct-member').hidden = !a.signedIn;
+      $('#acct-cms').hidden = !(a.isAdmin || plan === 'enterprise');
+      $('#acct-signout').hidden = !a.signedIn;
       const close = () => { acctMenu.hidden = true; acctBtn.setAttribute('aria-expanded', 'false'); };
       acctBtn.onclick = (e) => {
         e.stopPropagation();
@@ -2520,8 +2594,193 @@
         acctMenu.addEventListener('click', (e) => e.stopPropagation());
         document.addEventListener('click', close);
         document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+        $('#acct-signout').addEventListener('click', async () => {
+          close();
+          if (window.RESDOGS_AUTH) await window.RESDOGS_AUTH.signOut();
+        });
       }
     }
+    if (member) openAreaFromUrl();
+  }
+
+  // ── sign-up prompt ─────────────────────────────────────────────────────────
+  function modal(id, open) {
+    const el = $('#' + id);
+    el.classList.toggle('hidden', !open);
+    if (open && !el.__bound) {
+      el.__bound = true;
+      el.addEventListener('click', (e) => { if (e.target === el || e.target.closest('[data-close]')) modal(id, false); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !el.classList.contains('hidden')) modal(id, false); });
+    }
+  }
+
+  function openRegister(reason) {
+    const a = state.account || {};
+    const unverified = a.access === 'unverified';
+    $('#reg-title').textContent = unverified ? 'Verify your email first' : 'Create a free account';
+    $('#reg-text').textContent = unverified
+      ? `${reason} Open the link we sent to ${a.email} to activate your account.`
+      : `${reason} Sign up in a minute and keep exploring.`;
+    $('#reg-perks').hidden = unverified;
+    $('#reg-actions-guest').hidden = unverified;
+    $('#reg-actions-verify').hidden = !unverified;
+    $('#reg-note').textContent = '';
+    if (!$('#reg-verified').__bound) {
+      $('#reg-verified').__bound = true;
+      $('#reg-verified').addEventListener('click', async () => {
+        const ok = window.RESDOGS_AUTH && await window.RESDOGS_AUTH.recheck();
+        if (ok) { modal('reg-modal', false); toast('Email verified. Every boundary is unlocked.'); }
+        else $('#reg-note').textContent = "Not verified yet. Open the link in the email first.";
+      });
+      $('#reg-resend').addEventListener('click', async () => {
+        try { await window.RESDOGS_AUTH.resendVerification(); $('#reg-note').textContent = 'Sent. It can take a minute to arrive.'; }
+        catch (err) { $('#reg-note').textContent = 'Could not send it right now. Try again in a few minutes.'; }
+      });
+    }
+    modal('reg-modal', true);
+  }
+
+  // ── saved areas (Save button + Custom Areas) ───────────────────────────────
+  function boundaryName(key) {
+    return (B.boundaries.find((b) => b.key === key) || {}).name || key;
+  }
+
+  function initSaveAreas() {
+    $('#btn-save').addEventListener('click', () => {
+      if (!isMember()) { openRegister('Saving areas to your profile needs a free account.'); return; }
+      const ids = selectedIds();
+      if (!ids.length) { toast('Select one or more areas on the map first, then press Save.'); return; }
+      const labels = ids.map((pid) => state.features[pid].properties.label || '');
+      const shown = labels.slice(0, 3).join(', ') + (labels.length > 3 ? ` and ${labels.length - 3} more` : '');
+      $('#save-summary').textContent = `${ids.length} ${boundaryName(state.boundary)} area${ids.length === 1 ? '' : 's'}: ${shown}. The metric, period and filters are saved with it.`;
+      $('#save-name').value = labels.length === 1 ? labels[0] : '';
+      $('#save-note').textContent = '';
+      modal('save-modal', true);
+      setTimeout(() => $('#save-name').focus(), 30);
+    });
+    $('#save-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = $('#save-name').value.trim();
+      if (!name) { $('#save-note').textContent = 'Give it a name.'; return; }
+      const ids = selectedIds();
+      const btn = $('#save-go');
+      btn.disabled = true;
+      try {
+        await api('/api/account/areas', null, { method: 'POST', body: JSON.stringify({
+          name, boundary: state.boundary, ids,
+          labels: ids.map((pid) => state.features[pid].properties.label || ''),
+          metric: state.metric, period: state.period, filters: state.applied,
+        }) });
+        modal('save-modal', false);
+        toast(`Saved "${name}". Find it under Custom Areas.`);
+      } catch (err) {
+        $('#save-note').textContent = err.message || 'Could not save it.';
+      }
+      btn.disabled = false;
+    });
+  }
+
+  async function openSavedAreas() {
+    const list = $('#saved-list');
+    list.innerHTML = '<li class="saved-empty">Loading…</li>';
+    modal('areas-modal', true);
+    let areas = [];
+    try { areas = (await api('/api/account/areas')).areas || []; }
+    catch (err) { list.innerHTML = `<li class="saved-empty">Could not load your saved areas (${escapeHtml(err.message)}).</li>`; return; }
+    if (!areas.length) {
+      list.innerHTML = '<li class="saved-empty">Nothing saved yet. Select areas on the map and press <b>Save</b> in the top bar.</li>';
+      return;
+    }
+    list.innerHTML = areas.map((a, i) => `<li data-i="${i}">
+        <div class="saved-meta"><b>${escapeHtml(a.name)}</b>
+        <span>${escapeHtml(boundaryName(a.boundary))} · ${a.ids.length} area${a.ids.length === 1 ? '' : 's'}${a.createdAt ? ' · ' + escapeHtml(new Date(a.createdAt).toLocaleDateString()) : ''}</span></div>
+        <button class="btn" type="button" data-open>Open</button>
+        <button class="btn ghost" type="button" data-del aria-label="Delete">Delete</button></li>`).join('');
+    $$('#saved-list [data-open]').forEach((b) => b.addEventListener('click', () => {
+      modal('areas-modal', false);
+      applySavedArea(areas[Number(b.closest('li').dataset.i)]);
+    }));
+    $$('#saved-list [data-del]').forEach((b) => b.addEventListener('click', async () => {
+      const a = areas[Number(b.closest('li').dataset.i)];
+      if (!confirm(`Delete the saved area "${a.name}"?`)) return;
+      b.disabled = true;
+      try { await api('/api/account/areas/delete', null, { method: 'POST', body: JSON.stringify({ id: a.id }) }); openSavedAreas(); }
+      catch (err) { toast(err.message || 'Could not delete it.'); b.disabled = false; }
+    }));
+  }
+
+  function fitToSelection() {
+    if (!state.map || !state.selected.size) return;
+    const bounds = new maplibregl.LngLatBounds();
+    const extend = (coords) => {
+      if (!Array.isArray(coords)) return;
+      if (typeof coords[0] === 'number') { bounds.extend([coords[0], coords[1]]); return; }
+      coords.forEach(extend);
+    };
+    state.selected.forEach((pid) => { const f = state.features[pid]; if (f) extend(f.geometry && f.geometry.coordinates); });
+    if (!bounds.isEmpty()) state.map.fitBounds(bounds, { padding: 60, maxZoom: 13, duration: 600 });
+  }
+
+  /** Re-open a saved selection: its boundary, metric, period, filters and areas. */
+  async function applySavedArea(area) {
+    if (!area || !B.boundaries.some((b) => b.key === area.boundary)) { toast('That saved area uses a boundary that no longer exists.'); return; }
+    if (B.metrics.some((m) => m.key === area.metric)) {
+      state.metric = area.metric;
+      $('#metric-label').textContent = B.metrics.find((m) => m.key === area.metric).label;
+      $$('#metric-panel .select-opt').forEach((x) => x.classList.toggle('active', x.dataset.metric === area.metric));
+    }
+    if (B.periods.some((p) => p.key === area.period)) {
+      state.period = area.period;
+      $('#period-label').textContent = B.periods.find((p) => p.key === area.period).label;
+    }
+    const filters = { ...JSON.parse(JSON.stringify(B.defaultFilters)), ...(area.filters || {}), period: state.period };
+    state.applied = JSON.parse(JSON.stringify(filters));
+    state.draft = JSON.parse(JSON.stringify(filters));
+    Object.entries(filters).forEach(([k, v]) => {
+      const input = document.querySelector(`input[data-key="${k}"]`);
+      if (input) { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); }
+      const sel = document.querySelector(`select[data-filter="${k}"]`);
+      if (sel) sel.value = String(v);
+    });
+    syncPropertyTypeSelect();
+    $('#apply-filters').hidden = true;
+    state.boundary = area.boundary;
+    state.selected.clear();
+    $$('#boundary-seg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.boundary === area.boundary));
+    await refreshAll();
+    // poly_ids are row numbers in the boundary file: if the file was
+    // republished and an id now names another area, fall back to the label.
+    const byLabel = new Map();
+    state.features.forEach((f, pid) => { if (f) byLabel.set(f.properties.label || '', pid); });
+    let missing = 0;
+    area.ids.forEach((pid, i) => {
+      const label = area.labels[i];
+      const f = state.features[pid];
+      if (f && (!label || (f.properties.label || '') === label)) state.selected.add(pid);
+      else if (label && byLabel.has(label)) state.selected.add(byLabel.get(label));
+      else missing += 1;
+    });
+    syncSelection();
+    fitToSelection();
+    updateSummary();
+    toast(missing ? `Opened "${area.name}" (${missing} area${missing === 1 ? '' : 's'} no longer exist).` : `Opened "${area.name}".`);
+  }
+
+  let areaFromUrlDone = false;
+  async function openAreaFromUrl() {
+    const id = new URLSearchParams(location.search).get('area');
+    if (!id || areaFromUrlDone) return;
+    areaFromUrlDone = true;
+    const url = new URL(location.href);
+    url.searchParams.delete('area');
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+    try {
+      const { areas } = await api('/api/account/areas');
+      const area = (areas || []).find((a) => a.id === id);
+      if (!area) { toast('That saved area was not found.'); return; }
+      await mapReady;
+      applySavedArea(area);
+    } catch (err) { toast('Could not open the saved area.'); }
   }
 
   window.addEventListener('resdogs:account', (e) => applyAccount(e.detail));
@@ -2608,7 +2867,9 @@
 
   async function applyChatActions(actions) {
     for (const a of actions || []) {
-      if (a.type === 'set_boundary' && B.boundaries.some((b) => b.key === a.boundary)) {
+      if (a.type === 'set_boundary' && a.boundary !== GUEST_BOUNDARY && !isMember()) {
+        openRegister('Other boundaries are available with a free account.');
+      } else if (a.type === 'set_boundary' && a.boundary !== 'areas' && B.boundaries.some((b) => b.key === a.boundary)) {
         state.boundary = a.boundary;
         state.selected.clear();
         $$('#boundary-seg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.boundary === a.boundary));
@@ -2670,7 +2931,7 @@
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
         body: JSON.stringify({ messages: chatState.messages, context: chatContext() }),
       });
       const data = await res.json();
@@ -3186,6 +3447,7 @@
     initChat();
     syncPinButtons();
     initTour();
+    initSaveAreas();
     // Proximity manifest (kept for compatibility; rows = 0 after the exact-only
     // placement change, so the tooltip no longer shows an approximation note).
     fetch('/api/zip-fallback')
@@ -3193,17 +3455,33 @@
       .then((d) => { if (d && d.byPolygon) state.zipFallback = d.byPolygon; })
       .catch(() => {});
     if (window.RESDOGS_ACCOUNT) applyAccount(window.RESDOGS_ACCOUNT);
+    $$('#boundary-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.boundary === state.boundary));
     // Start both data requests now, in parallel, rather than after the base
-    // map has loaded and one after the other.
-    const boundaryP = fetchBoundary(state.boundary);
-    const valuesP = fetchValues();
-    boundaryP.catch(() => {});
-    valuesP.catch(() => {});
-    state.map.on('load', () => {
-      loadBoundary(state.boundary, boundaryP).then(() => loadValues(valuesP)).catch((e) => {
-        console.error(e); toast('Could not load the map data.');
-      });
+    // map has loaded and one after the other. Guests go straight to Zip
+    // Codes; a remembered member first waits for the sign-in (its token is
+    // needed for the other boundaries).
+    const ready = memberHint ? accountReady : Promise.resolve();
+    const startP = ready.then(() => {
+      if (!isMember() && state.boundary !== GUEST_BOUNDARY) {
+        state.boundary = GUEST_BOUNDARY;
+        $$('#boundary-seg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.boundary === state.boundary));
+      }
+      const boundary = state.boundary;
+      const boundaryP = fetchBoundary(boundary);
+      const valuesP = fetchValues();
+      boundaryP.catch(() => {});
+      valuesP.catch(() => {});
+      return { boundary, boundaryP, valuesP };
     });
+    const whenLoaded = new Promise((r) => state.map.on('load', r));
+    Promise.all([startP, whenLoaded]).then(([{ boundary, boundaryP, valuesP }]) =>
+      loadBoundary(boundary, boundaryP).then(() => loadValues(valuesP)))
+      .catch((e) => { console.error(e); toast('Could not load the map data.'); })
+      .finally(() => {
+        resolveMapReady();
+        // The account changed the boundary while the first load was in flight.
+        if (state.loadedBoundary && state.loadedBoundary !== state.boundary) refreshAll();
+      });
     initSelectsData();
     updateSummary();
   }

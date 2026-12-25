@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="theme-color" content="#0a0c10"/>
+<title>{% block title %}{% endblock %} — RESDOGS</title>
+<meta name="description" content="{% block description %}{% endblock %}"/>
+<link rel="icon" href="/static/red-dogs-logo-64.png"/>
+<script src="/static/theme.js?v={{ v }}"></script>
+<link rel="stylesheet" href="/static/theme.css?v={{ v }}"/>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { min-height: 100vh; display: flex; flex-direction: column; background: var(--page, #0a0c10); color: var(--fg, #e5e7eb);
+    font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.6; }
+  a { color: var(--t-blue-400); }
+  .top { display: flex; align-items: center; gap: .75rem; padding: .75rem 1.25rem;
+    border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,.08)); background: var(--panel, #121620); }
+  .top a.home { display: flex; align-items: center; gap: .6rem; text-decoration: none; color: var(--fg-strong); }
+  .top img { width: 2rem; height: 2rem; border-radius: .5rem; }
+  .top b { font-size: 1rem; letter-spacing: .03em; }
+  .top .sp { flex: 1; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; padding: .55rem 1rem; border-radius: .6rem;
+    border: 1px solid #2563eb; background: #2563eb; color: #fff; font-weight: 700; font-size: .85rem;
+    cursor: pointer; text-decoration: none; font-family: inherit; }
+  .btn:hover { background: #1d4ed8; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.ghost { background: transparent; color: var(--fg-strong); border-color: rgb(var(--ink) / .15); }
+  .btn.ghost:hover { background: rgb(var(--ink) / .06); }
+  .btn.sm { padding: .35rem .7rem; font-size: .78rem; }
+  main { flex: 1; width: 100%; max-width: 48rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  .doc h1 { font-size: 1.9rem; margin: 0 0 .25rem; color: var(--fg-strong); line-height: 1.2; }
+  .doc .meta { color: var(--fg-muted); font-size: .85rem; margin: 0 0 1.75rem; }
+  .doc h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; color: var(--fg-strong); }
+  .doc h3 { font-size: 1rem; margin: 1.25rem 0 .35rem; color: var(--fg-strong); }
+  .doc p, .doc li { color: var(--fg-2); }
+  .doc ul { padding-left: 1.25rem; }
+  .doc li { margin: .3rem 0; }
+  .doc .box { background: var(--panel, #121620); border: 1px solid var(--border-subtle, rgba(255,255,255,.08));
+    border-radius: .8rem; padding: 1rem 1.2rem; margin: 1rem 0; }
+  .doc .caps { text-transform: uppercase; font-size: .85rem; letter-spacing: .01em; }
+  .doc nav.toc { columns: 2; font-size: .88rem; }
+  @media (max-width: 560px) { .doc nav.toc { columns: 1; } }
+  .doc nav.toc a { display: block; padding: .1rem 0; text-decoration: none; }
+  footer { border-top: 1px solid var(--border-subtle, rgba(255,255,255,.08)); padding: 1.25rem; text-align: center;
+    color: var(--fg-muted); font-size: .8rem; }
+  footer a { color: var(--fg-muted); margin: 0 .45rem; }
+  footer a:hover { color: var(--fg-strong); }
+  {% block style %}{% endblock %}
+</style>
+{% block head %}{% endblock %}
+</head>
+<body>
+{% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
+<header class="top">
+  <a class="home" href="/"><img src="/static/red-dogs-logo-64.webp" alt="" width="32" height="32"/><b>RESDOGS - Houston</b></a>
+  <span class="sp"></span>
+  <a class="btn ghost sm" href="/map">Open the map</a>
+</header>
+<main>{% block content %}{% endblock %}</main>
+<footer>
+  © <span id="yr"></span> ResDogs Realty ·
+  <a href="/terms">Terms of Use</a><a href="/privacy">Privacy Policy</a><a href="/contact">Contact Us</a>
+</footer>
+<script>document.getElementById('yr').textContent = new Date().getFullYear();</script>
+{% block script %}{% endblock %}
+</body>
+</html>

@@ -36,7 +36,7 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
         <span class="lbl">Tour</span>
       </button>
-      <button class="header-btn" id="btn-save" title="Save Report">
+      <button class="header-btn" id="btn-save" title="Save the selected areas to your account">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
         <span class="lbl">Save</span>
       </button>
@@ -44,10 +44,20 @@
       <div class="acct-wrap">
       <button class="header-btn" id="btn-account" title="My Account" aria-haspopup="true" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span class="lbl">Account</span>
+        <span class="lbl" id="acct-label">Account</span>
       </button>
       <div class="acct-menu" id="acct-menu" hidden>
         <div class="acct-who" id="acct-who">Not signed in</div>
+        <div class="acct-group" id="acct-guest">
+          <a class="acct-link primary" href="/login?mode=register&amp;next=/map">Create free account</a>
+          <a class="acct-link" href="/login?next=/map">Sign in</a>
+        </div>
+        <div class="acct-group" id="acct-member" hidden>
+          <a class="acct-item" href="/account#profile">Profile</a>
+          <a class="acct-item" href="/account#areas">Saved areas</a>
+          <a class="acct-item" href="/account#security">Password &amp; security</a>
+          <a class="acct-item" id="acct-cms" href="/admin" hidden>Open CMS</a>
+        </div>
         <div class="acct-row">
           <span class="acct-label">Appearance</span>
           <div class="theme-switch" role="group" aria-label="Theme">
@@ -55,7 +65,8 @@
             <button type="button" data-theme-value="night"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><span>Night</span></button>
           </div>
         </div>
-        <a class="acct-link" id="acct-settings" href="/admin#settings">Account &amp; settings</a>
+        <button type="button" class="acct-link" id="acct-signout" hidden>Sign out</button>
+        <div class="acct-legal"><a href="/contact">Contact us</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
       </div>
       </div>
     </div>
@@ -105,9 +116,10 @@
     <!-- ── sidebar ──────────────────────────────────────────────────────── -->
     <aside class="sidebar" id="sidebar">
       <div class="plan-banner" id="plan-banner" hidden>
-        <b>Free preview</b>
-        You can explore the map, but filters and reports need an account.
-        <a href="/login?next=/map">Sign in</a>
+        <b id="plan-banner-title">Free preview: Zip Codes</b>
+        <span id="plan-banner-text">Filters, reports and map layers work on Zip Codes. Create a free account to unlock subdivisions, school zones and neighborhoods, and to save your areas.</span>
+        <a href="/login?mode=register&amp;next=/map" id="plan-banner-cta">Create free account</a>
+        <a href="/login?next=/map" class="alt" id="plan-banner-alt">Sign in</a>
       </div>
       <div class="sheet-head">
         <div style="display:flex;align-items:center;gap:.5rem">
@@ -588,6 +600,58 @@
         </div>
       </div>
     </main>
+  </div>
+</div>
+
+<!-- ── registration prompt (guests clicking a members-only feature) ───────── -->
+<div id="reg-modal" class="umodal hidden" role="dialog" aria-modal="true" aria-labelledby="reg-title">
+  <div class="dlg">
+    <button class="modal-close" data-close aria-label="Close">✕</button>
+    <div class="dlg-icon">🔒</div>
+    <h3 id="reg-title">Create a free account</h3>
+    <p id="reg-text"></p>
+    <ul class="dlg-perks" id="reg-perks">
+      <li>Subdivisions, school zones and neighborhoods</li>
+      <li>Save the areas you select and reopen them any time</li>
+      <li>Free, no payment needed</li>
+    </ul>
+    <div class="dlg-actions" id="reg-actions-guest">
+      <a class="btn" id="reg-register" href="/login?mode=register&amp;next=/map">Create free account</a>
+      <a class="btn ghost" id="reg-signin" href="/login?next=/map">I have an account</a>
+    </div>
+    <div class="dlg-actions" id="reg-actions-verify" hidden>
+      <button class="btn" type="button" id="reg-verified">I've verified my email</button>
+      <button class="btn ghost" type="button" id="reg-resend">Resend the email</button>
+    </div>
+    <p class="dlg-note" id="reg-note"></p>
+  </div>
+</div>
+
+<!-- ── save the selected areas ──────────────────────────────────────────── -->
+<div id="save-modal" class="umodal hidden" role="dialog" aria-modal="true" aria-labelledby="save-title">
+  <form class="dlg" id="save-form" novalidate>
+    <button class="modal-close" type="button" data-close aria-label="Close">✕</button>
+    <h3 id="save-title">Save selected areas</h3>
+    <p id="save-summary"></p>
+    <label class="dlg-field">Name<input id="save-name" maxlength="60" autocomplete="off" placeholder="e.g. Katy starter homes"/></label>
+    <div class="dlg-actions">
+      <button class="btn" type="submit" id="save-go">Save</button>
+      <button class="btn ghost" type="button" data-close>Cancel</button>
+    </div>
+    <p class="dlg-note" id="save-note"></p>
+  </form>
+</div>
+
+<!-- ── custom areas: the member's saved selections ──────────────────────── -->
+<div id="areas-modal" class="umodal hidden" role="dialog" aria-modal="true" aria-labelledby="areas-title">
+  <div class="dlg wide">
+    <button class="modal-close" data-close aria-label="Close">✕</button>
+    <h3 id="areas-title">My saved areas</h3>
+    <p>Open a saved selection to see it on the map with the metric and filters you saved it with.</p>
+    <ul class="saved-list" id="saved-list"></ul>
+    <div class="dlg-actions">
+      <a class="btn ghost" href="/account#areas">Manage in my account</a>
+    </div>
   </div>
 </div>
 

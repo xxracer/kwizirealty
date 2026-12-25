@@ -28,6 +28,8 @@ from fastapi.templating import Jinja2Templates
 
 import accounts
 import admin
+import mailer
+import protect
 import ads
 import engine
 import firebase_data as fd
@@ -63,6 +65,7 @@ app = FastAPI(title="RESDOGS", docs_url=None, redoc_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.globals["read_only"] = readonly.ENABLED
+templates.env.globals["turnstile_site_key"] = protect.site_key()
 
 # Bumped once per process: the browser always picks up a new CSS/JS build.
 ASSET_VERSION = str(int(time.time()))
@@ -93,10 +96,12 @@ def _default_view_query() -> dict:
 def _warm_up() -> None:
     t0 = time.time()
     try:
-        _geo_body(DEFAULT_BOUNDARY)
         filters = _filters_from_query(_default_view_query())
-        engine.aggregate_by_poly(DEFAULT_METRIC, DEFAULT_BOUNDARY, filters, DEFAULT_PERIOD)
-        print(f"[warm-up] default map view ready in {time.time() - t0:.1f}s", flush=True)
+        # Guests open on Zip Codes, members on the default boundary.
+        for boundary in dict.fromkeys(("zipcodes", DEFAULT_BOUNDARY)):
+            _geo_body(boundary)
+            engine.aggregate_by_poly(DEFAULT_METRIC, boundary, filters, DEFAULT_PERIOD)
+        print(f"[warm-up] default map views ready in {time.time() - t0:.1f}s", flush=True)
     except Exception as exc:  # noqa: BLE001 - a failed warm-up only costs speed
         print(f"[warm-up] skipped: {exc}", flush=True)
 
@@ -148,6 +153,20 @@ def _selected_from_query(q) -> list[int]:
         if v.isdigit():
             out.append(int(v))
     return out
+
+
+# ── registration gate ────────────────────────────────────────────────────────
+# Guests (and accounts whose email is not verified yet) see Zip Codes only;
+# every other boundary needs a registered member. This is the server-side half
+# of the map's lock icons — the browser hiding a button is not enough.
+GUEST_BOUNDARY = "zipcodes"
+
+
+def _allowed_boundary(request: Request, boundary: str) -> str:
+    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    if boundary != GUEST_BOUNDARY and not accounts.member_claims(request.headers.get("authorization")):
+        raise HTTPException(status_code=401, detail="register")
+    return boundary
 
 
 # ── pages ────────────────────────────────────────────────────────────────────
@@ -218,7 +237,7 @@ def api_map(
     t0 = time.time()
     q = request.query_params
     filters = _filters_from_query(q)
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
 
     features = engine.boundary_features(boundary)
@@ -299,7 +318,7 @@ def api_geojson(request: Request, boundary: str = DEFAULT_BOUNDARY):
     """
     import gzip as _gzip
 
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     body, digest = _geo_body(boundary)
     gz = "gzip" in (request.headers.get("accept-encoding") or "")
     # The browser keeps the geometry and revalidates on each visit: an
@@ -399,7 +418,7 @@ def api_market_health(
     """Just the Market Health card (its own period selector refreshes only it)."""
     q = request.query_params
     filters = _filters_from_query(q)
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
     poly_ids = _selected_from_query(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
@@ -421,7 +440,7 @@ def api_forecast(
     """
     q = request.query_params
     filters = _filters_from_query(q)
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
     poly_ids = _selected_from_query(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
@@ -470,7 +489,7 @@ def api_time_series(
     Period, closings per bucket, and all of Houston for comparison."""
     q = request.query_params
     filters = _filters_from_query(q)
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
     poly_ids = _selected_from_query(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
@@ -487,7 +506,7 @@ def api_forecast_comparison(
     """Top Areas card: Real_Stat's Forecast Comparison for the selected areas."""
     q = request.query_params
     filters = _filters_from_query(q)
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
     poly_ids = _selected_from_query(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
@@ -504,7 +523,7 @@ def api_report(
 ):
     q = request.query_params
     filters = _filters_from_query(q)
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
     poly_ids = _selected_from_query(q)
     # Only poly_ids that exist in this boundary; a selection that resolves to
@@ -609,12 +628,12 @@ def _search_score(query: str, name: str) -> int:
 
 
 @app.get("/api/search")
-def api_search(q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20):
+def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20):
     """Search areas by name (the sidebar's Search section)."""
     term = (q or "").strip()
     if not term:
         return JSONResponse({"results": []})
-    boundary = boundary if boundary in BOUNDARY_BY_KEY else DEFAULT_BOUNDARY
+    boundary = _allowed_boundary(request, boundary)
     pidx = engine.poly_index(boundary)
     scored = []
     for poly_id, (key, label) in enumerate(zip(pidx["keys"], pidx["labels"])):
@@ -830,9 +849,44 @@ def admin_data_source(request: Request):
 def login_page(request: Request):
     from fastapi.responses import RedirectResponse
 
-    next_url = request.query_params.get("next") or "/admin"
+    next_url = request.query_params.get("next") or "/map"
     return templates.TemplateResponse(
         request=request, name="login.html", context={"v": ASSET_VERSION, "next": next_url}
+    )
+
+
+@app.get("/register")
+def register_page(request: Request):
+    from fastapi.responses import RedirectResponse
+
+    q = urllib.parse.urlencode({"mode": "register", "next": request.query_params.get("next") or "/map"})
+    return RedirectResponse(f"/login?{q}", status_code=302)
+
+
+def _page(request: Request, name: str, **ctx):
+    return templates.TemplateResponse(request=request, name=name, context={"v": ASSET_VERSION, **ctx})
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_page(request: Request):
+    return _page(request, "terms.html", terms_version=accounts.TERMS_VERSION)
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page(request: Request):
+    return _page(request, "privacy.html", terms_version=accounts.TERMS_VERSION)
+
+
+@app.get("/contact", response_class=HTMLResponse)
+def contact_page(request: Request):
+    return _page(request, "contact.html", topics=accounts.CONTACT_TOPICS)
+
+
+@app.get("/account", response_class=HTMLResponse)
+def account_page(request: Request):
+    return templates.TemplateResponse(
+        request=request, name="account.html",
+        context={"v": ASSET_VERSION, "boundary_names": {b["key"]: b["name"] for b in BOUNDARIES}},
     )
 
 
@@ -1112,6 +1166,143 @@ def api_me(request: Request):
     return JSONResponse(accounts.account_for_token(request.headers.get("authorization")))
 
 
+# ── self-service account (profile page, saved areas) ───────────────────────
+
+async def _json_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    return body if isinstance(body, dict) else {}
+
+
+@app.get("/api/account/username-available")
+def account_username_available(request: Request, u: str = ""):
+    claims = accounts.cached_claims(request.headers.get("authorization")) or {}
+    try:
+        ok = accounts.username_available(u, claims.get("user_id") or claims.get("sub"))
+    except HTTPException as exc:
+        return JSONResponse({"available": False, "reason": exc.detail})
+    return JSONResponse({"available": ok, "reason": None if ok else "That username is taken"})
+
+
+@app.post("/api/account/register")
+async def account_register(request: Request):
+    """Email sign-up: bot check, then the server creates the login + profile."""
+    body = await _json_body(request)
+    protect.check_form(request, body, "register", limit=5, window_s=3600)
+    return JSONResponse(accounts.register(body))
+
+
+@app.post("/api/contact")
+async def contact_submit(request: Request):
+    """Contact Us: saved in Firestore (contactMessages, shown in the CMS) and
+    emailed to CONTACT_TO_EMAIL with Reply-To set to the sender."""
+    import datetime as _dt
+
+    body = await _json_body(request)
+    protect.check_form(request, body, "contact", limit=5, window_s=3600)
+    msg = accounts.clean_contact(body)
+    claims = accounts.member_claims(request.headers.get("authorization")) or accounts.cached_claims(request.headers.get("authorization")) or {}
+    record = {
+        **msg,
+        "topicLabel": accounts.CONTACT_TOPICS[msg["topic"]],
+        "uid": claims.get("user_id") or claims.get("sub") or "",
+        "accountEmail": claims.get("email") or "",
+        "createdAt": int(time.time() * 1000),
+        "status": "new",
+    }
+    saved = emailed = False
+    try:
+        fd.fs_write("contactMessages", None, record)
+        saved = True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[contact] not saved: {exc}", flush=True)
+    try:
+        when = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+        text = (
+            f"New message from the RESDOGS Contact Us form\n\n"
+            f"Topic:   {record['topicLabel']}\n"
+            f"Name:    {msg['name']}\n"
+            f"Email:   {msg['email']}\n"
+            f"Phone:   {msg['phone'] or '-'}\n"
+            f"Account: {record['accountEmail'] or 'not signed in'}\n"
+            f"Sent:    {when}\n\n"
+            f"{msg['message']}\n\n"
+            f"-- Reply to this email to answer {msg['name']} directly."
+        )
+        mailer.send(f"[RESDOGS] {record['topicLabel']}: {msg['name']}", text, reply_to=msg["email"], reply_name=msg["name"])
+        emailed = True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[contact] not emailed: {exc}", flush=True)
+    if not (saved or emailed):
+        raise HTTPException(status_code=503, detail="We could not send your message right now. Please try again later.")
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/admin/messages")
+def admin_messages(request: Request):
+    admin.verify_admin(request.headers.get("authorization"))
+    try:
+        rows = fd._fs_list("contactMessages")
+    except Exception:  # noqa: BLE001
+        rows = []
+    rows.sort(key=lambda r: -float(r.get("createdAt") or 0))
+    return JSONResponse({"messages": rows, "emailConfigured": mailer.configured()})
+
+
+@app.post("/api/admin/messages/update")
+async def admin_message_update(request: Request):
+    admin.verify_admin(request.headers.get("authorization"))
+    body = await _json_body(request)
+    doc_id = str(body.get("id") or "")
+    if not doc_id:
+        raise HTTPException(status_code=400, detail="id required")
+    if body.get("delete"):
+        fd.fs_delete("contactMessages", doc_id)
+    else:
+        status = "done" if body.get("status") == "done" else "new"
+        fd.fs_write("contactMessages", doc_id, {"status": status}, merge=True, must_exist=True)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/account/profile")
+async def account_profile(request: Request):
+    """Create (at sign-up) or update the signed-in user's own profile.
+    Works before the email is verified so sign-up can store name / phone."""
+    claims = accounts.require_signed_in(request.headers.get("authorization"))
+    return JSONResponse(accounts.save_profile(claims, await _json_body(request)))
+
+
+@app.get("/api/account/areas")
+def account_areas(request: Request):
+    claims = accounts.require_member(request.headers.get("authorization"))
+    return JSONResponse({"areas": accounts.list_saved_areas(claims.get("user_id") or claims["sub"])})
+
+
+@app.post("/api/account/areas")
+async def account_area_save(request: Request):
+    claims = accounts.require_member(request.headers.get("authorization"))
+    keys = {b["key"] for b in BOUNDARIES if b["key"] != "areas"}
+    area = accounts.save_area(claims.get("user_id") or claims["sub"], await _json_body(request), keys)
+    return JSONResponse({"area": area})
+
+
+@app.post("/api/account/areas/delete")
+async def account_area_delete(request: Request):
+    claims = accounts.require_member(request.headers.get("authorization"))
+    body = await _json_body(request)
+    accounts.delete_saved_area(claims.get("user_id") or claims["sub"], str(body.get("id") or ""))
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/account/delete")
+def account_delete(request: Request):
+    claims = accounts.require_signed_in(request.headers.get("authorization"))
+    accounts.delete_own_account(claims)
+    return JSONResponse({"ok": True})
+
+
 @app.get("/api/admin/admins")
 def admin_admins_list(request: Request):
     """Who can open the CMS: owners (Vercel, permanent) and CMS-added admins."""
@@ -1357,8 +1548,18 @@ async def api_chat(request: Request):
         body = await request.json()
     except Exception:  # noqa: BLE001
         body = {}
+    context = body.get("context") or {}
+    member = accounts.member_claims(request.headers.get("authorization"))
+    if not member:
+        context = {**context, "boundary": GUEST_BOUNDARY}
     try:
-        out = chat.reply(body.get("messages") or [], body.get("context") or {})
+        out = chat.reply(body.get("messages") or [], context)
+        if not member:
+            kept = [a for a in out.get("actions") or []
+                    if not (a.get("type") == "set_boundary" and a.get("boundary") != GUEST_BOUNDARY)]
+            if len(kept) != len(out.get("actions") or []):
+                out["reply"] = (out.get("reply") or "") + "\n\n(Other boundaries need a free account — create one from the Account menu.)"
+            out["actions"] = kept
         return JSONResponse(out)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse(

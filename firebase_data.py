@@ -436,6 +436,48 @@ def fs_delete(collection: str, doc_id: str) -> None:
         r.read()
 
 
+def fs_get(collection: str, doc_id: str) -> dict | None:
+    """One Firestore document (None when it does not exist)."""
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{PROJECT}"
+        f"/databases/(default)/documents/{collection}/{urllib.parse.quote(doc_id, safe='')}"
+    )
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token()}"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            out = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+    doc = {k: _fs_decode(v) for k, v in (out.get("fields") or {}).items()}
+    doc["_id"] = (out.get("name") or "").rsplit("/", 1)[-1]
+    return doc
+
+
+def fs_create(collection: str, doc_id: str, fields: dict) -> bool:
+    """Create a document only if it does not exist yet (False when it does).
+    Used to reserve unique values such as usernames."""
+    url = (
+        f"https://firestore.googleapis.com/v1/projects/{PROJECT}"
+        f"/databases/(default)/documents/{collection}"
+        f"?documentId={urllib.parse.quote(doc_id, safe='')}"
+    )
+    body = json.dumps({"fields": {k: _fs_value(v) for k, v in fields.items()}}).encode()
+    req = urllib.request.Request(
+        url, data=body, method="POST",
+        headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            r.read()
+        return True
+    except urllib.error.HTTPError as exc:
+        if exc.code == 409:
+            return False
+        raise
+
+
 def _fs_list(path: str) -> list[dict]:
     url = FIRESTORE_API.format(p=PROJECT, path=path) + "?pageSize=300"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token()}"})
