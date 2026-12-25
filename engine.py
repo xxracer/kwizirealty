@@ -759,6 +759,9 @@ def _features_from_rs(boundary: str, path: str) -> list[dict]:
                 "Name": _val(name_col, i) if name_col else "",
                 "Zip_Code": _val("Zip_Code", i),
                 "poly_id": int(i),
+                # School zones: the TEA campus number links the zone to
+                # tea_school_ratings (the ETA Score metrics).
+                "campus": _val("TEA Campus Number", i),
             },
         })
     return features
@@ -1256,6 +1259,8 @@ def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> 
     # (rent_median * 12) / sale_median — replicate it exactly.
     if metric_key == "Rent-to-Sale Ratio":
         return _rent_to_sale(boundary, filters, period)
+    if metric["col"] in _DERIVED_METRICS:
+        return _DERIVED_METRICS[metric["col"]](metric, boundary, filters, period)
 
     where, _ = _filter_sql(filters)
     kind = _kind_clause(metric)
@@ -1299,6 +1304,157 @@ def _aggregate_impl(metric: dict, boundary: str, filters: dict, period: str) -> 
             "total_volume": _num(r.get("total_volume")),
         }
     return out
+
+
+# ── derived metrics (Real_Stat's Appreciation Rate, Investor's Index, ETA) ──
+# Not row-level values: each is built from other aggregates or tables.
+
+def _stat(pid: int, value: float, count: int) -> dict:
+    return {"poly_id": pid, "count": int(count), "value": value, "avg": value,
+            "min": value, "max": value, "total_volume": 0.0}
+
+
+def _appreciation(metric: dict, boundary: str, filters: dict, period: str) -> dict[int, dict]:
+    """Real_Stat's Appreciation Rate: the median sale price of the 90 days
+    ending at the period's END against the 90 days ending at its START, in %.
+    "All data" has no start, so no value (as in Real_Stat)."""
+    import pandas as pd
+
+    col = _group_col(boundary)
+    start, end = _rs_date_window(period)
+    if col is None or start is None or end is None:
+        return {}
+    where, _ = _filter_sql(filters)
+    where += " AND " + _kind_clause(metric)
+
+    def ms(ts) -> int:
+        return int(pd.Timestamp(ts).tz_localize("UTC").timestamp() * 1000)
+
+    day = 86_400_000
+    lb = pd.Timedelta(days=90)
+    windows = {"a": (ms(start - lb), ms(start) + day - 1), "b": (ms(end - lb), ms(end) + day - 1)}
+    med = {}
+    for k, (lo, hi) in windows.items():
+        rows = fd.sql_rows(
+            f"SELECT {col} AS pid, median(close_price) AS m, count(*)::int AS n "
+            f"FROM {SOURCE} WHERE {where} AND {col} IS NOT NULL AND close_price IS NOT NULL "
+            f"AND close_date_ts BETWEEN {lo} AND {hi} GROUP BY 1"
+        )
+        med[k] = {int(r["pid"]): (_num(r["m"]), int(r["n"] or 0)) for r in rows if r.get("pid") is not None}
+    out = {}
+    for pid, (ma, na) in med["a"].items():
+        b = med["b"].get(pid)
+        if not b or not ma or b[0] is None:
+            continue
+        out[pid] = _stat(pid, (b[0] - ma) / ma * 100.0, min(na, b[1]))
+    return out
+
+
+def _inv_score(v, lo, hi, invert=False):
+    if v is None:
+        return None
+    sc = max(0.0, min(1.0, (v - lo) / (hi - lo))) * 100.0
+    return 100.0 - sc if invert else sc
+
+
+# Real_Stat's weights and score ranges, component -> (metric, weight, lo, hi, invert).
+_INVESTOR_PARTS = {
+    "rts": ("Rent-to-Sale Ratio", 0.35, 0.03, 0.09, False),
+    "app": ("Appreciation Rate", 0.25, -5.0, 15.0, False),
+    "rdom": ("Rental Days On Market", 0.20, 5.0, 60.0, True),
+    "tax": ("Last Year Tax Rate", 0.15, 1.5, 3.5, True),
+    "sdom": ("Days on Market", 0.05, 10.0, 90.0, True),
+}
+
+
+def _investor_index(metric: dict, boundary: str, filters: dict, period: str) -> dict[int, dict]:
+    """Real_Stat's Investor's Index: a 0-100 composite. A missing component's
+    weight is redistributed; an area with under 30% of the weight is dropped."""
+    parts = {k: aggregate_by_name(mk, boundary, filters, period)
+             for k, (mk, *_rest) in _INVESTOR_PARTS.items()}
+    pids = set().union(*[set(d) for d in parts.values()])
+    out = {}
+    for pid in pids:
+        tw = ts = 0.0
+        n = None
+        for k, (_mk, w, lo, hi, inv) in _INVESTOR_PARTS.items():
+            st = parts[k].get(pid)
+            sc = _inv_score(st.get("value") if st else None, lo, hi, inv)
+            if sc is None:
+                continue
+            tw += w
+            ts += sc * w
+            n = st["count"] if n is None else min(n, st["count"])
+        if tw >= 0.30:
+            out[pid] = _stat(pid, ts / tw, n or 1)
+    return out
+
+
+_ETA_LEVEL = {"__eta_elem": ("elementary", "Elementary"),
+              "__eta_middle": ("middle", "Middle"),
+              "__eta_high": ("highschools", "High")}
+_eta_cache: dict[tuple, tuple] = {}
+
+
+def _eta_score(metric: dict, boundary: str, filters: dict, period: str) -> dict[int, dict]:
+    """Real_Stat's ETA Score: the school zone's TEA overall score. For a
+    school boundary of the same level it is the zone's own score; for any
+    other boundary, the median score of the zones that intersect the area.
+    Independent of filters and period (school ratings are not time series)."""
+    level_boundary, level = _ETA_LEVEL[metric["col"]]
+    zones = boundary_features(level_boundary)
+    areas = boundary_features(boundary)
+    key = (metric["col"], boundary)
+    hit = _eta_cache.get(key)
+    if hit and hit[0] == (id(zones), id(areas)):
+        return hit[1]
+
+    rows = fd.sql_rows(
+        "SELECT tea_campus_number AS c, overall_score AS s FROM tea_school_ratings "
+        f"WHERE school_level = '{level}' AND overall_score IS NOT NULL"
+    )
+    score_by_campus = {}
+    for r in rows:
+        try:
+            score_by_campus.setdefault(int(r["c"]), float(r["s"]))
+        except (TypeError, ValueError):
+            continue
+    zone_score = {}
+    for f in zones:
+        props = f.get("properties") or {}
+        try:
+            sc = score_by_campus.get(int(str(props.get("campus")).strip()))
+        except (TypeError, ValueError):
+            sc = None
+        if sc is not None:
+            zone_score[int(props["poly_id"])] = sc
+
+    out = {}
+    if boundary == level_boundary:
+        out = {pid: _stat(pid, sc, 1) for pid, sc in zone_score.items()}
+    elif _group_col(boundary) is not None:
+        import statistics
+        tree, geoms, _n, fids, _b = _get_index(level_boundary)
+        a_tree, a_geoms, _an, a_fids, _ab = _get_index(boundary)
+        # Pairs (area index, zone index) that intersect.
+        a_idx, z_idx = tree.query(a_geoms, predicate="intersects")
+        scores = defaultdict(list)
+        for ai, zi in zip(a_idx, z_idx):
+            sc = zone_score.get(fids[zi])
+            if sc is not None:
+                scores[a_fids[ai]].append(sc)
+        out = {pid: _stat(pid, statistics.median(v), len(v)) for pid, v in scores.items()}
+    _eta_cache[key] = ((id(zones), id(areas)), out)
+    return out
+
+
+_DERIVED_METRICS = {
+    "__appreciation": _appreciation,
+    "__investor": _investor_index,
+    "__eta_elem": _eta_score,
+    "__eta_middle": _eta_score,
+    "__eta_high": _eta_score,
+}
 
 
 def _rent_to_sale(boundary: str, filters: dict, period: str) -> dict[int, dict]:
@@ -1355,9 +1511,9 @@ def aggregate_by_geometry(
     metric = METRIC_BY_KEY.get(metric_key)
     if not metric:
         return {}
-    if metric_key == "Rent-to-Sale Ratio":
-        # Requires a rent median joined to a sale median; the geometry path
-        # would have to run the same join per custom area.
+    if metric_key == "Rent-to-Sale Ratio" or metric["col"] in _DERIVED_METRICS:
+        # Requires a rent median joined to a sale median (or another derived
+        # value); the geometry path would have to run the same join per area.
         return {}
     where, _ = _filter_sql(filters)
     kind = _kind_clause(metric)
@@ -2282,7 +2438,7 @@ def time_series(metric_key: str, filters: dict, period: str, boundary: str,
                 selected_ids: list[int] | None = None) -> list[dict]:
     """The metric over time (for the Time Series card)."""
     metric = METRIC_BY_KEY.get(metric_key)
-    if not metric:
+    if not metric or metric["col"] in _DERIVED_METRICS:
         return []
     where, _ = _filter_sql(filters)
     kind = _kind_clause(metric)
@@ -2330,6 +2486,9 @@ def time_series_detail(metric_key: str, filters: dict, period: str, boundary: st
     metric = METRIC_BY_KEY.get(metric_key)
     if not metric:
         return {"status": "nodata", "message": "Unknown metric."}
+    if metric["col"] in _DERIVED_METRICS:
+        return {"status": "nodata",
+                "message": f"{metric['label']} has no time series. Pick a price, rent or days-on-market metric."}
     grains, default = ts_grains_for(period)
     grain = grain if grain in grains else default
 
@@ -2419,7 +2578,7 @@ def monthly_by_year(metric_key: str, filters: dict, boundary: str,
     of every year, exactly like the original app's bar chart.
     """
     metric = METRIC_BY_KEY.get(metric_key)
-    if not metric:
+    if not metric or metric["col"] in _DERIVED_METRICS:
         return []
     where, _ = _filter_sql(filters)
     kind = _kind_clause(metric)

@@ -213,7 +213,7 @@
       '<b class="pop-name">' + escapeHtml(props.label || props.name || '') + '</b>' +
       (rec.value == null ? '' : '<span class="pop-val">' + metricLabel + ': ' + formatValue(state.metric, rec.value) + '</span><br>') +
       '<span class="pop-meta">' + Number(rec.count || 0).toLocaleString() + ' properties</span>' +
-      (approx ? '<br><span class="pop-meta" style="color:#fbbf24">incl. ' + Number(approx).toLocaleString() + ' placed by proximity (approximate)</span>' : '');
+      (approx ? '<br><span class="pop-meta" style="color:var(--t-amber)">incl. ' + Number(approx).toLocaleString() + ' placed by proximity (approximate)</span>' : '');
     popup().setLngLat(e.lngLat).setHTML(html).addTo(state.map);
     state.map.getCanvas().style.cursor = 'pointer';
   }
@@ -699,7 +699,7 @@
         <div class="gauge-scale"><span>${rental ? "Renter's" : "Buyer's"}</span><span>Neutral</span><span>${rental ? "Landlord's" : "Seller's"}</span></div>
       </div>
       <div class="stat-grid">
-        ${rows.map(([k, v, key]) => `<div class="stat-tile"><div class="k">${k}</div><div class="v" ${k === 'Volume Trend' ? `style="color:${(h.volumeTrend || 0) >= 0 ? '#34d399' : '#fb7185'}"` : ''}>${v}</div>${sc(key)}</div>`).join('')}
+        ${rows.map(([k, v, key]) => `<div class="stat-tile"><div class="k">${k}</div><div class="v" ${k === 'Volume Trend' ? `style="color:${(h.volumeTrend || 0) >= 0 ? 'var(--t-green)' : 'var(--t-rose)'}"` : ''}>${v}</div>${sc(key)}</div>`).join('')}
       </div>`;
   }
 
@@ -725,7 +725,7 @@
   function renderSalesTaxRent(s, cur) {
     const sales = `
       <div class="subpanel clickable" data-stp="sales" title="Click to enlarge">
-        <div class="h" style="color:#60a5fa">Sold</div>
+        <div class="h" style="color:var(--t-blue-400)">Sold</div>
         <div class="stp-rows">
           <div class="subrow"><span class="k">Properties</span><span class="v">${compact(s.count)}</span></div>
           <div class="subrow"><span class="k">Avg Sale Price</span><span class="v">${money(s.avgSale)}</span></div>
@@ -736,7 +736,7 @@
       </div>`;
     const tax = s.taxCoverage > 0 ? `
       <div class="subpanel clickable" data-stp="tax" title="Click to enlarge">
-        <div class="h" style="color:#fbbf24">Tax</div>
+        <div class="h" style="color:var(--t-amber)">Tax</div>
         <div class="stp-rows">
           <div class="subrow"><span class="k">Avg Annual Tax</span><span class="v">${money(s.avgTaxAmount)}/yr</span></div>
           <div class="subrow"><span class="k">Avg Tax Rate</span><span class="v">${(s.avgTaxRate || 0).toFixed(2)}%</span></div>
@@ -745,7 +745,7 @@
         </div>
       </div>` : `
       <div class="subpanel clickable" data-stp="tax" title="Click to enlarge">
-        <div class="h" style="color:#fbbf24">Tax</div>
+        <div class="h" style="color:var(--t-amber)">Tax</div>
         <div class="empty">No tax records in this selection yet.</div>
       </div>`;
     const rent = (s.rentCount > 0 && (s.medianRent || 0) > 0) ? `
@@ -917,7 +917,7 @@
       const gap = since && cSince ? since.v - cSince.v : null;
       vs = `<div class="ts-vs">
         <div><span class="ts-vs-k">vs All Houston, ${lab(last.period)}</span>
-          <b>${fmt(last.value)}</b> vs ${fmt(last.city)}${prem ? ` · <b style="color:${prem.v >= 0 ? '#22d3ee' : '#fbbf24'}">${isPts ? prem.text : `${Math.abs(prem.v).toFixed(1)}% ${prem.v >= 0 ? 'above' : 'below'}`}</b>` : ''}</div>
+          <b>${fmt(last.value)}</b> vs ${fmt(last.city)}${prem ? ` · <b style="color:${prem.v >= 0 ? 'var(--t-cyan)' : 'var(--t-amber)'}">${isPts ? prem.text : `${Math.abs(prem.v).toFixed(1)}% ${prem.v >= 0 ? 'above' : 'below'}`}</b>` : ''}</div>
         ${since && cSince ? `<div><span class="ts-vs-k">Since ${lab(first.period)}</span>
           this area <b style="color:${tsTone(since.v)}">${since.text}</b> · Houston <b style="color:${tsTone(cSince.v)}">${cSince.text}</b>
           ${Math.abs(gap) >= 0.1 ? ` → <b style="color:${tsTone(gap)}">${gap > 0 ? 'outpaced' : 'trailed'} Houston by ${Math.abs(gap).toFixed(1)} pts</b>` : ' → in line with Houston'}</div>` : ''}
@@ -983,7 +983,7 @@
       ${vs}
       <div class="pf-legend ts-legend">
         <span><i class="pf-ln" style="background:#22d3ee"></i>${mainName}</span>
-        ${d.compare ? '<span><i class="pf-ln pf-ln-dash" style="color:#9ca3af"></i>All Houston</span>' : ''}
+        ${d.compare ? '<span><i class="pf-ln pf-ln-dash" style="color:var(--fg-muted)"></i>All Houston</span>' : ''}
         <span><i class="pf-sw" style="background:#22d3ee55;border-color:#22d3ee66"></i>${word[0].toUpperCase() + word.slice(1)} per ${TS_GRAIN_LABEL[g].toLowerCase()}</span>
       </div>
       <div class="ts-chart" data-geo="${[W, H, pl, pr, pt, pBot, vTop, vBot, lo, hi, step].join(',')}">
@@ -1291,7 +1291,7 @@
     const a = invInputs();
     const m = (v) => money(v);
     const pct = (v) => (v == null || !isFinite(v) ? '—' : `${v.toFixed(1)}%`);
-    const tone = (v) => (v == null ? '' : v >= 0 ? 'color:#34d399' : 'color:#fb7185');
+    const tone = (v) => (v == null ? '' : v >= 0 ? 'color:var(--t-green)' : 'color:var(--t-rose)');
     const thin = (x) => x.salesN < 5 || x.rentN < 5;
     const seg = `<div class="ts-toolbar inv-seg"><span>Home type</span><div class="ts-grain">${groups.map((x) =>
       `<button type="button" class="seg-btn${x.key === g.key ? ' active' : ''}" data-inv-group="${x.key}">${x.key === 'all' ? 'All' : x.label.replace(' beds', '')}</button>`).join('')}</div></div>`;
@@ -1311,7 +1311,7 @@
         </div>
         <div class="inv-wrap">
           <div class="subpanel inv-break">
-            <div class="h" style="color:#34d399">Monthly, ${escapeHtml(g.label.toLowerCase())}</div>
+            <div class="h" style="color:var(--t-green)">Monthly, ${escapeHtml(g.label.toLowerCase())}</div>
             <div class="stp-rows">
               ${line('Median rent', c.rent, '+')}
               ${line('Mortgage (P&amp;I)', c.pi, '−')}
@@ -1323,7 +1323,7 @@
             </div>
           </div>
           <div class="subpanel inv-break">
-            <div class="h" style="color:#34d399">Purchase</div>
+            <div class="h" style="color:var(--t-green)">Purchase</div>
             <div class="stp-rows">
               ${line('Median price', c.price)}
               ${line('Cash needed', c.cash)}
@@ -1410,8 +1410,8 @@
       <div style="font-weight:700">${escapeHtml(x.address)}</div>
       <div>${escapeHtml([x.city, x.zip].filter(Boolean).join(' '))}</div>
       <div style="margin-top:.25rem">Asking <b>${money(x.price)}</b> · ${money(x.psf)}/sqft</div>
-      <div>Area median sold ${money(x.benchPsf)}/sqft · <b style="color:#fbbf24">−${(x.discount * 100).toFixed(0)}%</b></div>
-      <div style="color:#9ca3af">${x.dom != null ? `Listed ${Math.round(x.dom)} days` : ''}${x.mls ? ` · MLS ${escapeHtml(x.mls)}` : ''}</div>`).addTo(map);
+      <div>Area median sold ${money(x.benchPsf)}/sqft · <b style="color:var(--t-amber)">−${(x.discount * 100).toFixed(0)}%</b></div>
+      <div style="color:var(--fg-muted)">${x.dom != null ? `Listed ${Math.round(x.dom)} days` : ''}${x.mls ? ` · MLS ${escapeHtml(x.mls)}` : ''}</div>`).addTo(map);
   }
 
   // ── Top Areas — Forecast Comparison (Real_Stat's "Forecast Comparison —
@@ -1801,7 +1801,7 @@
       <div class="pf-tip" hidden></div>
       </div>
       ${s && s.baseline != null ? `<div class="stat-grid pf-stats">
-        <div class="stat-tile"><div class="k">Annual trend</div><div class="v" style="color:${s.annual_pct >= 0 ? '#34d399' : '#fb7185'}">${pct(s.annual_pct)}/yr</div></div>
+        <div class="stat-tile"><div class="k">Annual trend</div><div class="v" style="color:${s.annual_pct >= 0 ? 'var(--t-green)' : 'var(--t-rose)'}">${pct(s.annual_pct)}/yr</div></div>
         <div class="stat-tile"><div class="k">Now (fitted)</div><div class="v">${formatValue(state.metric, s.baseline)}</div></div>
         <div class="stat-tile"><div class="k">In 3 years</div><div class="v">${formatValue(state.metric, Math.max(0, s.forecast_3yr))}</div></div>
         <div class="stat-tile"><div class="k">Fit (R²)</div><div class="v">${s.r2.toFixed(2)}</div></div>
@@ -2498,11 +2498,29 @@
       b.title = basic ? 'Premium plan required' : '';
     });
 
+    // Account menu: who is signed in, the Day / Night switch, and the
+    // account page (or sign-in).
     const acctBtn = $('#btn-account');
-    if (acctBtn) {
-      acctBtn.onclick = () => {
-        location.href = state.account.isAdmin ? '/admin' : (state.account.signedIn ? '/admin' : '/login?next=/map');
+    const acctMenu = $('#acct-menu');
+    if (acctBtn && acctMenu) {
+      const a = state.account;
+      const planName = { free: 'Free', basic: 'Basic', premium: 'Premium', enterprise: 'Enterprise' }[a.plan] || a.plan || 'Free';
+      $('#acct-who').textContent = a.signedIn ? `${a.email || 'Signed in'} · ${planName}` : 'Not signed in';
+      const link = $('#acct-settings');
+      link.textContent = a.signedIn ? 'Account & settings' : 'Sign in';
+      link.href = a.signedIn ? '/admin#settings' : '/login?next=/map';
+      const close = () => { acctMenu.hidden = true; acctBtn.setAttribute('aria-expanded', 'false'); };
+      acctBtn.onclick = (e) => {
+        e.stopPropagation();
+        acctMenu.hidden = !acctMenu.hidden;
+        acctBtn.setAttribute('aria-expanded', String(!acctMenu.hidden));
       };
+      if (!acctMenu.__bound) {
+        acctMenu.__bound = true;
+        acctMenu.addEventListener('click', (e) => e.stopPropagation());
+        document.addEventListener('click', close);
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+      }
     }
   }
 
