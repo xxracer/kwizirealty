@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Sign in — ResDogs</title>
-<meta name="description" content="Sign in to the ResDogs CMS."/>
+<title>Sign in — RESDOGS</title>
+<meta name="description" content="Sign in to RESDOGS or create a free account."/>
 <link rel="icon" href="/static/red-dogs-logo-64.png"/>
+{% if turnstile_site_key %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>{% endif %}
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; min-height: 100%; }
@@ -20,73 +21,86 @@
     border: 1px solid rgba(255,255,255,.1); border-radius: 1.5rem; padding: 2rem;
     box-shadow: 0 25px 50px -12px rgba(0,0,0,.6); backdrop-filter: blur(8px);
   }
-  .shield {
-    width: 3rem; height: 3rem; margin: 0 auto 1.5rem; border-radius: 1rem;
-    background: rgba(16,185,129,.2); border: 1px solid rgba(16,185,129,.4);
-    display: flex; align-items: center; justify-content: center;
-  }
-  h1 { font-size: 1.5rem; font-weight: 700; text-align: center; margin: 0 0 .25rem; }
-  .sub { font-size: .875rem; color: #9ca3af; text-align: center; margin: 0 0 1.5rem; }
+  .brand { display: flex; align-items: center; justify-content: center; gap: .6rem; margin-bottom: 1.25rem; }
+  .brand img { width: 2.5rem; height: 2.5rem; border-radius: .6rem; }
+  .brand span { font-weight: 800; letter-spacing: .04em; }
+  h1 { font-size: 1.4rem; font-weight: 700; text-align: center; margin: 0 0 .25rem; }
+  .sub { font-size: .875rem; color: #9ca3af; text-align: center; margin: 0 0 1.25rem; line-height: 1.45; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem; padding: .25rem; border-radius: .8rem;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08); margin-bottom: 1.25rem; }
+  .tabs button { border: 0; background: transparent; color: #9ca3af; padding: .55rem; border-radius: .6rem;
+    font-weight: 700; font-size: .85rem; cursor: pointer; }
+  .tabs button.on { background: #2563eb; color: #fff; }
   .google {
     width: 100%; display: flex; align-items: center; justify-content: center; gap: .75rem;
-    padding: .75rem 1.25rem; border-radius: .75rem; background: #fff; color: #0a0c10;
-    font-weight: 600; font-size: 1rem; border: none; cursor: pointer;
-    transition: background .15s;
+    padding: .7rem 1.25rem; border-radius: .75rem; background: #fff; color: #0a0c10;
+    font-weight: 600; font-size: .95rem; border: none; cursor: pointer;
   }
   .google:hover { background: #f3f4f6; }
   .google:disabled { opacity: .6; cursor: not-allowed; }
-  .alt {
-    width: 100%; padding: .5rem 1.25rem; border-radius: .75rem;
-    border: 1px solid rgba(255,255,255,.1); background: transparent; color: #d1d5db;
-    font-size: .75rem; cursor: pointer; margin-top: .75rem;
-  }
-  .alt:hover { background: rgba(255,255,255,.05); }
-  form { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
+  .or { display: flex; align-items: center; gap: .75rem; color: #6b7280; font-size: .75rem; margin: 1rem 0 .25rem; }
+  .or::before, .or::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,.1); }
+  form { display: flex; flex-direction: column; gap: .6rem; margin-top: .75rem; }
+  label { display: flex; flex-direction: column; gap: .3rem; font-size: .75rem; color: #d1d5db; font-weight: 600; }
+  label small { font-weight: 400; color: #6b7280; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
   input {
-    width: 100%; padding: .625rem 1rem; border-radius: .75rem; background: rgba(255,255,255,.05);
-    border: 1px solid rgba(255,255,255,.1); color: #fff; font-size: .875rem; outline: none;
+    width: 100%; padding: .625rem .9rem; border-radius: .7rem; background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.12); color: #fff; font-size: .9rem; outline: none;
   }
   input:focus { border-color: #3b82f6; }
   input::placeholder { color: #6b7280; }
+  .hint { font-size: .7rem; font-weight: 400; min-height: .9rem; color: #6b7280; }
+  .hint.ok { color: #34d399; } .hint.err { color: #fb7185; }
   .submit {
     width: 100%; display: flex; align-items: center; justify-content: center; gap: .5rem;
-    padding: .625rem 1.25rem; border-radius: .75rem; background: #2563eb; color: #fff;
-    border: none; font-size: .875rem; font-weight: 600; cursor: pointer;
+    padding: .7rem 1.25rem; border-radius: .75rem; background: #2563eb; color: #fff;
+    border: none; font-size: .9rem; font-weight: 700; cursor: pointer; margin-top: .25rem;
   }
   .submit:hover { background: #1d4ed8; }
   .submit:disabled { opacity: .6; cursor: not-allowed; }
-  .msg { margin: 1rem 0 0; font-size: .875rem; text-align: center; }
+  .ghost { width: 100%; padding: .6rem 1rem; border-radius: .75rem; border: 1px solid rgba(255,255,255,.12);
+    background: transparent; color: #d1d5db; font-size: .82rem; cursor: pointer; margin-top: .5rem; }
+  .ghost:hover { background: rgba(255,255,255,.05); }
+  .link { background: none; border: 0; color: #60a5fa; cursor: pointer; font-size: .78rem; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
+  .right { text-align: right; }
+  .msg { margin: 1rem 0 0; font-size: .85rem; text-align: center; line-height: 1.45; }
   .msg.error { color: #fb7185; }
-  .msg.warn { color: #fbbf24; }
-  .notes { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid rgba(255,255,255,.1); }
-  .note { display: flex; align-items: flex-start; gap: .75rem; font-size: .75rem; color: #9ca3af; margin-top: .75rem; }
-  .note:first-child { margin-top: 0; }
-  .note svg { flex-shrink: 0; margin-top: .1rem; color: #34d399; }
-  .note strong { color: #e5e7eb; }
-  .back { margin-top: 2rem; font-size: 11px; text-align: center; color: #6b7280; }
+  .msg.ok { color: #34d399; }
+  .mail { width: 3.25rem; height: 3.25rem; margin: 0 auto 1rem; border-radius: 1rem; display: flex; align-items: center; justify-content: center;
+    background: rgba(59,130,246,.15); border: 1px solid rgba(59,130,246,.4); color: #60a5fa; }
+  .perks { margin: 1.25rem 0 0; padding: 1rem 0 0; border-top: 1px solid rgba(255,255,255,.1); list-style: none; font-size: .78rem; color: #9ca3af; }
+  .perks li { display: flex; gap: .5rem; margin-top: .45rem; }
+  .perks li::before { content: '✓'; color: #34d399; font-weight: 700; }
+  .back { margin-top: 1.5rem; font-size: 11px; text-align: center; color: #6b7280; }
   .back a { color: #6b7280; text-decoration: underline; text-underline-offset: 2px; }
   .back a:hover { color: #d1d5db; }
-  .spin { width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: spin .7s linear infinite; }
+  .spin { width: 1.15rem; height: 1.15rem; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; animation: spin .7s linear infinite; display: inline-block; vertical-align: middle; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .check { flex-direction: row; align-items: flex-start; gap: .55rem; font-weight: 400; color: #9ca3af; line-height: 1.45; }
+  .check input { width: auto; margin-top: .15rem; accent-color: #2563eb; }
+  .check a { color: #60a5fa; }
+  .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .cf-turnstile { min-height: 65px; }
   .hidden { display: none !important; }
 </style>
 </head>
 <body>
 {% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
 <div class="card">
-  <div class="shield">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-  </div>
-  <h1>ResDogs Access</h1>
-  <p class="sub">Sign in with your Google account to continue.</p>
+  <div class="brand"><img src="/static/red-dogs-logo-64.webp" alt="" width="40" height="40"/><span>RESDOGS - Houston</span></div>
 
-  <div id="checking" class="sub hidden">
-    <span class="spin" style="display:inline-block;vertical-align:middle;margin-right:.5rem"></span>
-    Checking your account…
-  </div>
+  <div id="checking" class="sub"><span class="spin" style="margin-right:.5rem"></span>Checking your account…</div>
 
-  <div id="actions">
-    <button class="google" id="google">
+  <!-- sign in / create account -->
+  <div id="v-auth" class="hidden">
+    <div class="tabs" role="tablist">
+      <button type="button" id="tab-signin" role="tab">Sign in</button>
+      <button type="button" id="tab-register" role="tab">Create account</button>
+    </div>
+    <p class="sub" id="auth-sub"></p>
+
+    <button class="google" id="google" type="button">
       <svg viewBox="0 0 24 24" width="20" height="20">
         <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.28 1.4-1.07 2.59-2.27 3.4v2.81h3.66c2.16-1.99 3.43-4.91 3.43-8.45z"/>
         <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.66-2.81c-1.07.72-2.45 1.15-4.27 1.15-3.27 0-6.04-2.21-7.03-5.18H1.18v3.25C3.16 21.43 7.27 24 12 24z"/>
@@ -95,137 +109,366 @@
       </svg>
       <span id="google-label">Continue with Google</span>
     </button>
+    <div class="or">or with email</div>
 
-    <button class="alt" id="show-email">Sign in with email &amp; password instead</button>
+    <form id="f-signin" novalidate>
+      <label>Email<input type="email" id="si-email" autocomplete="email" required/></label>
+      <label>Password<input type="password" id="si-password" autocomplete="current-password" required/></label>
+      <div class="right"><button type="button" class="link" id="to-forgot">Forgot password?</button></div>
+      <button type="submit" class="submit" id="si-submit">Sign in</button>
+    </form>
 
-    <form id="email-form" class="hidden">
-      <input type="email" id="email" placeholder="Email" autocomplete="email" required/>
-      <input type="password" id="password" placeholder="Password" autocomplete="current-password" required/>
-      <button type="submit" class="submit" id="email-submit">Sign in with email</button>
+    <form id="f-register" class="hidden" novalidate>
+      <label>Full name<input id="r-name" autocomplete="name" maxlength="80" required/></label>
+      <label>Username <small>3-24 characters: letters, numbers, . and _</small>
+        <input id="r-username" autocomplete="username" maxlength="24" required/>
+        <span class="hint" id="r-username-hint"></span>
+      </label>
+      <label>Email<input type="email" id="r-email" autocomplete="email" required/></label>
+      <label>Phone<input type="tel" id="r-phone" autocomplete="tel" placeholder="(713) 555-0100" required/></label>
+      <div class="row2">
+        <label>Password<input type="password" id="r-password" autocomplete="new-password" required/></label>
+        <label>Confirm<input type="password" id="r-password2" autocomplete="new-password" required/></label>
+      </div>
+      <span class="hint">At least 8 characters, with a letter and a number.</span>
+      <!-- Humans never see or fill this field; bots do. -->
+      <div class="hp" aria-hidden="true"><label>Website<input id="r-website" tabindex="-1" autocomplete="off"/></label></div>
+      <label class="check"><input type="checkbox" id="r-terms"/><span>I agree to the <a href="/terms" target="_blank">Terms of Use</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
+      {% if turnstile_site_key %}<div class="cf-turnstile" id="r-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="dark"></div>{% endif %}
+      <button type="submit" class="submit" id="r-submit">Create account</button>
+      <ul class="perks">
+        <li>Every boundary: subdivisions, schools, neighborhoods</li>
+        <li>Save the areas you select and reopen them any time</li>
+        <li>Free — paid plans with extra tools will come later</li>
+      </ul>
     </form>
   </div>
 
-  <p class="msg error hidden" id="error"></p>
-
-  <div class="notes">
-    <div class="note">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15"/><path d="M15 6v15"/></svg>
-      <p>Only the accounts in <strong>NEXT_PUBLIC_CMS_ALLOWED_EMAILS</strong> can manage the dataset.</p>
-    </div>
-    <div class="note">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>
-      <p>Already approved? After signing in you will be redirected automatically.</p>
-    </div>
+  <!-- forgot password -->
+  <div id="v-forgot" class="hidden">
+    <h1>Reset your password</h1>
+    <p class="sub">Enter the email you signed up with and we'll send you a link to choose a new password.</p>
+    <form id="f-forgot" novalidate>
+      <label>Email<input type="email" id="fp-email" autocomplete="email" required/></label>
+      <button type="submit" class="submit" id="fp-submit">Send reset link</button>
+    </form>
+    <button class="ghost" type="button" id="fp-back">Back to sign in</button>
   </div>
 
-  <p class="back"><a href="/">Back to home</a></p>
+  <!-- verify email -->
+  <div id="v-verify" class="hidden">
+    <div class="mail"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 7L2 7"/></svg></div>
+    <h1>Verify your email</h1>
+    <p class="sub">We sent a verification link to <b id="verify-email"></b>. Open it to activate your account, then come back here. Check your spam folder if you don't see it.</p>
+    <button class="submit" type="button" id="verify-done">I've verified my email</button>
+    <button class="ghost" type="button" id="verify-resend">Resend the email</button>
+    <button class="ghost" type="button" id="verify-other">Use a different account</button>
+    <p class="sub" style="margin-top:1rem">Until then you can keep browsing the map with Zip Codes. <a href="/map" style="color:#60a5fa">Go to the map</a></p>
+  </div>
+
+  <!-- complete profile (Google sign-in, or a profile that failed to save) -->
+  <div id="v-complete" class="hidden">
+    <h1>Complete your profile</h1>
+    <p class="sub">One more step: choose a username and add a phone number.</p>
+    <form id="f-complete" novalidate>
+      <label>Full name<input id="c-name" autocomplete="name" maxlength="80" required/></label>
+      <label>Username <small>3-24 characters: letters, numbers, . and _</small>
+        <input id="c-username" autocomplete="username" maxlength="24" required/>
+        <span class="hint" id="c-username-hint"></span>
+      </label>
+      <label>Phone<input type="tel" id="c-phone" autocomplete="tel" placeholder="(713) 555-0100" required/></label>
+      <label class="check" id="c-terms-wrap"><input type="checkbox" id="c-terms"/><span>I agree to the <a href="/terms" target="_blank">Terms of Use</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
+      <button type="submit" class="submit" id="c-submit">Save and continue</button>
+    </form>
+    <button class="ghost hidden" type="button" id="c-skip">Skip for now</button>
+    <button class="ghost" type="button" id="c-other">Sign out</button>
+  </div>
+
+  <p class="msg hidden" id="msg"></p>
+  <p class="back"><a href="/map">Browse the map without an account</a> · <a href="/">Home</a><br/>
+    <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · <a href="/contact">Contact Us</a></p>
 </div>
 
 <script type="module">
   import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
   import {
     getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect,
-    signInWithEmailAndPassword, setPersistence, browserLocalPersistence,
+    signInWithEmailAndPassword, sendEmailVerification,
+    sendPasswordResetEmail, signOut, setPersistence, browserLocalPersistence,
   } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
-  const next = params.get('next') || '/admin';
+  const rawNext = params.get('next') || '/map';
+  const next = rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/login') ? rawNext : '/map';
+  let mode = params.get('mode') === 'register' ? 'register' : 'signin';
+  let busy = false;          // sign-up in progress: the auth listener waits for it
 
   const cfg = await (await fetch('/api/admin/config')).json();
-  const app = initializeApp({
-    apiKey: cfg.apiKey, authDomain: cfg.authDomain,
-    projectId: cfg.projectId, appId: cfg.appId,
-  });
+  const app = initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId, appId: cfg.appId });
   const auth = getAuth(app);
   await setPersistence(auth, browserLocalPersistence).catch(() => {});
 
-
-  function showError(text) {
-    const el = $('error');
-    el.textContent = text;
-    el.classList.remove('hidden');
+  // ── view helpers ─────────────────────────────────────────────────────────
+  const VIEWS = ['checking', 'v-auth', 'v-forgot', 'v-verify', 'v-complete'];
+  function view(id) { VIEWS.forEach((v) => $(v).classList.toggle('hidden', v !== id)); }
+  function say(text, ok) {
+    const el = $('msg');
+    el.textContent = text || '';
+    el.className = 'msg' + (ok ? ' ok' : ' error') + (text ? '' : ' hidden');
+  }
+  function setMode(m) {
+    mode = m;
+    $('tab-signin').classList.toggle('on', m === 'signin');
+    $('tab-register').classList.toggle('on', m === 'register');
+    $('f-signin').classList.toggle('hidden', m !== 'signin');
+    $('f-register').classList.toggle('hidden', m !== 'register');
+    $('google-label').textContent = m === 'register' ? 'Sign up with Google' : 'Continue with Google';
+    $('auth-sub').textContent = m === 'register'
+      ? 'Create a free account to unlock every boundary and save your areas.'
+      : 'Welcome back. Sign in to your account.';
+    document.title = (m === 'register' ? 'Create account' : 'Sign in') + ' — RESDOGS';
+    say('');
+    view('v-auth');
+  }
+  function working(btn, on, label) {
+    btn.disabled = on;
+    if (on) { btn.dataset.label = btn.textContent; btn.innerHTML = '<span class="spin"></span>'; }
+    else btn.textContent = label || btn.dataset.label || btn.textContent;
   }
 
-  // The server decides who may open the CMS (the admin list never reaches the browser).
-  async function mayEnter(user) {
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch('/api/me', { headers: { Authorization: `Bearer ${token}` } });
-      if (!res.ok) return false;
-      const me = await res.json();
-      return !!me.isAdmin || me.plan === 'enterprise';
-    } catch (err) {
-      return false;
-    }
+  const ERRORS = {
+    'auth/invalid-credential': 'Invalid email or password.',
+    'auth/wrong-password': 'Invalid email or password.',
+    'auth/user-not-found': 'Invalid email or password.',
+    'auth/invalid-email': 'Enter a valid email address.',
+    'auth/email-already-in-use': 'An account with this email already exists. Sign in instead, or reset your password.',
+    'auth/weak-password': 'Choose a stronger password (at least 8 characters, with a letter and a number).',
+    'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
+    'auth/network-request-failed': 'Network error. Check your connection and try again.',
+    'auth/operation-not-allowed': 'Email sign-up is not enabled yet. Please use Google, or contact us.',
+    'auth/popup-closed-by-user': '',
+    'auth/cancelled-popup-request': '',
+  };
+  const errText = (err) => (err && err.code in ERRORS) ? ERRORS[err.code] : String((err && err.message) || err);
+
+  async function api(path, opts = {}) {
+    const user = auth.currentUser;
+    const token = user ? await user.getIdToken() : null;
+    const res = await fetch(path, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    return body;
   }
 
-  function startCheck() {
-    $('actions').classList.add('hidden');
-    $('checking').classList.remove('hidden');
-  }
+  // ── validation ───────────────────────────────────────────────────────────
+  const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.]{1,22}[A-Za-z0-9]$/;
+  const usernameOk = (v) => USERNAME_RE.test(v) && !v.includes('..');
+  const phoneOk = (v) => {
+    const d = v.replace(/\D/g, '');
+    return v.trim().startsWith('+') ? d.length >= 8 && d.length <= 15 : d.length === 10 || (d.length === 11 && d[0] === '1');
+  };
+  const passwordOk = (v) => v.length >= 8 && /[A-Za-z]/.test(v) && /\d/.test(v);
+  const emailOk = (v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
 
-  onAuthStateChanged(auth, async (user) => {
-    if (!user) {
-      $('checking').classList.add('hidden');
-      $('actions').classList.remove('hidden');
+  function watchUsername(input, hint) {
+    let timer = null;
+    const check = async () => {
+      const v = input.value.trim();
+      if (!v) { hint.textContent = ''; hint.className = 'hint'; return null; }
+      if (!usernameOk(v)) {
+        hint.textContent = 'Letters, numbers, . and _ (3 to 24 characters).'; hint.className = 'hint err'; return false;
+      }
+      try {
+        const r = await api('/api/account/username-available?u=' + encodeURIComponent(v));
+        hint.textContent = r.available ? 'Available' : (r.reason || 'That username is taken');
+        hint.className = 'hint ' + (r.available ? 'ok' : 'err');
+        return r.available;
+      } catch (err) { hint.textContent = ''; return null; }
+    };
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(check, 350); });
+    return check;
+  }
+  const checkRegUsername = watchUsername($('r-username'), $('r-username-hint'));
+  watchUsername($('c-username'), $('c-username-hint'));
+
+  // ── what to show for the signed-in user ──────────────────────────────────
+  async function route(user) {
+    if (!user) { setMode(mode); return; }
+    view('checking');
+    if (!user.emailVerified) {
+      $('verify-email').textContent = user.email || '';
+      view('v-verify');
       return;
     }
-    startCheck();
-    if (!(await mayEnter(user))) {
-      $('checking').classList.add('hidden');
-      $('actions').classList.remove('hidden');
-      $('google-label').textContent = 'Continue with Google';
-      $('google').disabled = false;
-      showError(`${user.email} does not have access to the CMS. Ask an administrator to add you.`);
-      auth.signOut();
+    let me = {};
+    try { me = await api('/api/me'); } catch (err) { /* treat as incomplete */ }
+    if (!me.profileComplete) {
+      $('c-name').value = $('c-name').value || me.name || user.displayName || '';
+      $('c-username').value = $('c-username').value || me.username || '';
+      $('c-phone').value = $('c-phone').value || me.phone || '';
+      $('c-skip').classList.toggle('hidden', !me.isAdmin);   // admins may finish it later
+      $('c-terms-wrap').classList.toggle('hidden', !!me.termsAccepted);
+      $('c-terms').dataset.needed = me.termsAccepted ? '' : '1';
+      view('v-complete');
       return;
     }
-    location.replace(next.startsWith('/') && !next.startsWith('//') ? next : '/admin');
-  });
+    try { localStorage.setItem('resdogs-member', '1'); } catch (err) { /* storage blocked */ }
+    location.replace(next);
+  }
+
+  onAuthStateChanged(auth, (user) => { if (!busy) route(user); });
+
+  // ── sign in ──────────────────────────────────────────────────────────────
+  $('tab-signin').addEventListener('click', () => setMode('signin'));
+  $('tab-register').addEventListener('click', () => setMode('register'));
 
   $('google').addEventListener('click', async () => {
-    $('error').classList.add('hidden');
-    $('google-label').textContent = 'Signing in…';
+    say('');
     $('google').disabled = true;
     try {
       await signInWithPopup(auth, new GoogleAuthProvider());
     } catch (err) {
-      // Popups blocked → redirect flow
-      try {
-        await signInWithRedirect(auth, new GoogleAuthProvider());
-      } catch (err2) {
-        showError(String(err2.message || err2));
-        $('google-label').textContent = 'Continue with Google';
-        $('google').disabled = false;
-      }
+      if (err && err.code === 'auth/popup-blocked') {
+        try { await signInWithRedirect(auth, new GoogleAuthProvider()); return; } catch (err2) { say(errText(err2)); }
+      } else say(errText(err));
     }
+    $('google').disabled = false;
   });
 
-  $('show-email').addEventListener('click', () => {
-    $('show-email').classList.add('hidden');
-    $('email-form').classList.remove('hidden');
-  });
-
-  $('email-form').addEventListener('submit', async (e) => {
+  $('f-signin').addEventListener('submit', async (e) => {
     e.preventDefault();
-    $('error').classList.add('hidden');
-    $('email-submit').disabled = true;
-    $('email-submit').textContent = 'Signing in…';
+    say('');
+    const btn = $('si-submit');
+    working(btn, true);
     try {
-      await signInWithEmailAndPassword(auth, $('email').value.trim(), $('password').value);
+      await signInWithEmailAndPassword(auth, $('si-email').value.trim(), $('si-password').value);
     } catch (err) {
-      const code = err && err.code || '';
-      const msg = code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found'
-        ? 'Invalid email or password.'
-        : code === 'auth/operation-not-allowed'
-          ? 'Email/password sign-in is not enabled for this Firebase project.'
-          : String(err.message || err);
-      showError(msg);
-      $('email-submit').disabled = false;
-      $('email-submit').textContent = 'Sign in with email';
+      say(errText(err));
+    }
+    working(btn, false, 'Sign in');
+  });
+
+  // ── create account ───────────────────────────────────────────────────────
+  $('f-register').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    say('');
+    const name = $('r-name').value.trim();
+    const username = $('r-username').value.trim();
+    const email = $('r-email').value.trim();
+    const phone = $('r-phone').value.trim();
+    const pw = $('r-password').value, pw2 = $('r-password2').value;
+    if (!name) return say('Enter your name.');
+    if (!usernameOk(username)) return say('Choose a valid username.');
+    if (!emailOk(email)) return say('Enter a valid email address.');
+    if (!phoneOk(phone)) return say('Enter a 10-digit phone number (or + and the country code).');
+    if (!passwordOk(pw)) return say('The password needs at least 8 characters, with a letter and a number.');
+    if (pw !== pw2) return say('The passwords do not match.');
+    if (!$('r-terms').checked) return say('Please accept the Terms of Use and Privacy Policy.');
+    const tsField = document.querySelector('#r-turnstile [name="cf-turnstile-response"]');
+    const turnstile = tsField ? tsField.value : '';
+    if ($('r-turnstile') && !turnstile) return say("Please complete the 'I am human' check.");
+    const btn = $('r-submit');
+    working(btn, true);
+    if ((await checkRegUsername()) === false) { working(btn, false, 'Create account'); return say('That username is not available.'); }
+    busy = true;
+    try {
+      // The server checks for bots, then creates the login and the profile.
+      const res = await fetch('/api/account/register', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, username, email, phone, password: pw, acceptTerms: true, turnstile, website: $('r-website').value }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.detail || `HTTP ${res.status}`);
+      const cred = await signInWithEmailAndPassword(auth, email, pw);
+      await sendEmailVerification(cred.user, { url: `${location.origin}/login?verified=1&next=${encodeURIComponent(next)}` }).catch(() => {});
+      busy = false;
+      await route(cred.user);
+    } catch (err) {
+      busy = false;
+      say(errText(err));
+      if (window.turnstile) window.turnstile.reset();
+      working(btn, false, 'Create account');
     }
   });
+
+  // ── forgot password ──────────────────────────────────────────────────────
+  $('to-forgot').addEventListener('click', () => { $('fp-email').value = $('si-email').value; say(''); view('v-forgot'); });
+  $('fp-back').addEventListener('click', () => setMode('signin'));
+  $('f-forgot').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const email = $('fp-email').value.trim();
+    if (!emailOk(email)) return say('Enter a valid email address.');
+    const btn = $('fp-submit');
+    working(btn, true);
+    const sent = 'If an account exists for that email, a reset link is on its way.';
+    try {
+      await sendPasswordResetEmail(auth, email, { url: `${location.origin}/login?next=${encodeURIComponent(next)}` });
+      say(sent, true);
+    } catch (err) {
+      // Never reveal whether an email has an account.
+      if (err && err.code === 'auth/user-not-found') say(sent, true);
+      else say(errText(err));
+    }
+    working(btn, false, 'Send reset link');
+  });
+
+  // ── verify email ─────────────────────────────────────────────────────────
+  async function afterVerified(user) {
+    await user.getIdToken(true);       // a token that carries email_verified
+    say('');
+    await route(user);
+  }
+  $('verify-done').addEventListener('click', async () => {
+    const user = auth.currentUser;
+    if (!user) return setMode('signin');
+    const btn = $('verify-done');
+    working(btn, true);
+    try { await user.reload(); } catch (err) { /* offline */ }
+    if (user.emailVerified) await afterVerified(user);
+    else say("We haven't seen the verification yet. Open the link in the email, then try again.");
+    working(btn, false, "I've verified my email");
+  });
+  $('verify-resend').addEventListener('click', async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    try {
+      await sendEmailVerification(user, { url: `${location.origin}/login?verified=1&next=${encodeURIComponent(next)}` });
+      say('Sent. It can take a minute to arrive.', true);
+    } catch (err) { say(errText(err)); }
+  });
+  $('verify-other').addEventListener('click', () => signOut(auth));
+  window.addEventListener('focus', async () => {
+    const user = auth.currentUser;
+    if (!user || user.emailVerified || $('v-verify').classList.contains('hidden')) return;
+    try { await user.reload(); } catch (err) { return; }
+    if (user.emailVerified) afterVerified(user);
+  });
+
+  // ── complete profile ─────────────────────────────────────────────────────
+  $('f-complete').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    say('');
+    const name = $('c-name').value.trim(), username = $('c-username').value.trim(), phone = $('c-phone').value.trim();
+    if (!name) return say('Enter your name.');
+    if (!usernameOk(username)) return say('Choose a valid username.');
+    if (!phoneOk(phone)) return say('Enter a 10-digit phone number (or + and the country code).');
+    if ($('c-terms').dataset.needed && !$('c-terms').checked) return say('Please accept the Terms of Use and Privacy Policy.');
+    const btn = $('c-submit');
+    working(btn, true);
+    try {
+      await api('/api/account/profile', { method: 'POST', body: JSON.stringify({ name, username, phone, acceptTerms: $('c-terms').checked }) });
+      location.replace(next);
+    } catch (err) {
+      say(err.message);
+      working(btn, false, 'Save and continue');
+    }
+  });
+  $('c-skip').addEventListener('click', () => location.replace(next));
+  $('c-other').addEventListener('click', () => signOut(auth));
 </script>
 </body>
 </html>

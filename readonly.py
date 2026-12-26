@@ -35,6 +35,7 @@ class ReadOnlyError(RuntimeError):
 _WRITE_ALLOWED_HOSTS = (
     "oauth2.googleapis.com",            # service-account token refresh
     "generativelanguage.googleapis.com",  # Gemini chat (no data written)
+    "challenges.cloudflare.com",        # Turnstile bot check (a verdict, nothing written)
 )
 _WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 

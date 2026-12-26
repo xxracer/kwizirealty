@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="theme-color" content="#0a0c10"/>
+<title>My account — RESDOGS</title>
+<link rel="icon" href="/static/red-dogs-logo-64.png"/>
+<script src="/static/theme.js?v={{ v }}"></script>
+<link rel="stylesheet" href="/static/theme.css?v={{ v }}"/>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; background: var(--page, #0a0c10); color: var(--fg, #e5e7eb);
+    font-family: Arial, Helvetica, sans-serif; font-size: 14px;
+  }
+  a { color: var(--t-blue-400); }
+  .top { display: flex; align-items: center; gap: .75rem; padding: .75rem 1.25rem;
+    border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,.08)); background: var(--panel, #121620); }
+  .top img { width: 2rem; height: 2rem; border-radius: .5rem; }
+  .top h1 { font-size: 1rem; margin: 0; color: var(--fg-strong); letter-spacing: .03em; }
+  .top .sp { flex: 1; }
+  .btn { display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .9rem; border-radius: .6rem;
+    border: 1px solid transparent; background: #2563eb; color: #fff; font-weight: 700; font-size: .82rem;
+    cursor: pointer; text-decoration: none; }
+  .btn:hover { background: #1d4ed8; }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.ghost { background: transparent; color: var(--fg-strong); border-color: rgb(var(--ink) / .15); }
+  .btn.ghost:hover { background: rgb(var(--ink) / .06); }
+  .btn.danger { background: #dc2626; }
+  .btn.danger:hover { background: #b91c1c; }
+  .btn.sm { padding: .35rem .65rem; font-size: .75rem; }
+  .wrap { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; display: grid; grid-template-columns: 13rem 1fr; gap: 1.5rem; }
+  @media (max-width: 720px) { .wrap { grid-template-columns: 1fr; } }
+  nav { display: flex; flex-direction: column; gap: .25rem; }
+  @media (max-width: 720px) { nav { flex-direction: row; flex-wrap: wrap; } }
+  nav a { display: block; padding: .6rem .8rem; border-radius: .6rem; color: var(--fg-2); text-decoration: none; font-weight: 600; }
+  nav a:hover { background: rgb(var(--ink) / .05); }
+  nav a.on { background: rgb(var(--ink) / .08); color: var(--fg-strong); }
+  .who { padding: .25rem .8rem 1rem; }
+  .who b { display: block; color: var(--fg-strong); font-size: 1.05rem; overflow-wrap: anywhere; }
+  .who span { color: var(--fg-muted); font-size: .78rem; overflow-wrap: anywhere; }
+  .card { background: var(--panel, #121620); border: 1px solid var(--border-subtle, rgba(255,255,255,.08));
+    border-radius: 1rem; padding: 1.25rem 1.4rem; margin-bottom: 1rem; }
+  .card h2 { margin: 0 0 .25rem; font-size: 1.05rem; color: var(--fg-strong); }
+  .card p.d { margin: 0 0 1rem; color: var(--fg-muted); font-size: .82rem; line-height: 1.45; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .9rem; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  label { display: flex; flex-direction: column; gap: .35rem; font-size: .75rem; font-weight: 700; color: var(--fg-2); }
+  input { padding: .6rem .8rem; border-radius: .6rem; border: 1px solid rgb(var(--ink) / .15);
+    background: rgb(var(--ink) / .04); color: var(--fg-strong); font-size: .9rem; outline: none; }
+  input:focus { border-color: #3b82f6; }
+  input[readonly] { opacity: .75; }
+  .hint { font-size: .7rem; font-weight: 400; color: var(--fg-muted); min-height: .9rem; }
+  .hint.ok { color: var(--t-green); } .hint.err { color: var(--t-rose); }
+  .actions { display: flex; gap: .5rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
+  .note { font-size: .8rem; }
+  .note.ok { color: var(--t-green); } .note.err { color: var(--t-rose); }
+  .badge { display: inline-block; padding: .1rem .45rem; border-radius: 999px; font-size: .68rem; font-weight: 700; margin-left: .35rem; vertical-align: middle; }
+  .badge.ok { background: rgba(16,185,129,.15); color: var(--t-green); }
+  .badge.warn { background: rgba(245,158,11,.15); color: var(--t-amber); }
+  .banner { border-radius: .8rem; padding: .85rem 1rem; margin-bottom: 1rem; font-size: .85rem; line-height: 1.45;
+    background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); color: var(--fg-strong); }
+  .banner .actions { margin-top: .6rem; }
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: .4rem 1rem; font-size: .85rem; margin: 0; }
+  .facts dt { color: var(--fg-muted); } .facts dd { margin: 0; color: var(--fg-strong); }
+  .areas { list-style: none; margin: 0; padding: 0; }
+  .areas li { display: flex; align-items: center; gap: .75rem; padding: .8rem 0; border-top: 1px solid var(--border-subtle, rgba(255,255,255,.08)); }
+  .areas li:first-child { border-top: 0; }
+  .areas .meta { flex: 1; min-width: 0; }
+  .areas .meta b { display: block; color: var(--fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .areas .meta span { color: var(--fg-muted); font-size: .75rem; }
+  .empty { color: var(--fg-muted); font-size: .85rem; padding: .5rem 0; }
+  .danger-zone { border-color: rgba(220,38,38,.35); }
+  .hidden { display: none !important; }
+  .loading { color: var(--fg-muted); padding: 3rem; text-align: center; }
+</style>
+</head>
+<body>
+{% if read_only %}<div style="position:fixed;bottom:10px;right:10px;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1 system-ui,sans-serif;padding:7px 11px;border-radius:6px;letter-spacing:.06em;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)">READ-ONLY SANDBOX</div>{% endif %}
+<header class="top">
+  <a href="/map"><img src="/static/red-dogs-logo-64.webp" alt="RESDOGS" width="32" height="32"/></a>
+  <h1>RESDOGS - Houston</h1>
+  <span class="sp"></span>
+  <a class="btn ghost sm hidden" id="cms-link" href="/admin">Open CMS</a>
+  <a class="btn ghost sm" href="/contact">Contact us</a>
+  <a class="btn ghost sm" href="/map">Back to map</a>
+  <button class="btn ghost sm" id="signout" type="button">Sign out</button>
+</header>
+
+<div class="loading" id="loading">Loading your account…</div>
+
+<div class="wrap hidden" id="page">
+  <aside>
+    <div class="who"><b id="who-name"></b><span id="who-sub"></span></div>
+    <nav>
+      <a href="#profile" data-view="profile">Profile</a>
+      <a href="#security" data-view="security">Password &amp; security</a>
+      <a href="#appearance" data-view="appearance">Appearance</a>
+      <a href="#areas" data-view="areas">Saved areas</a>
+    </nav>
+  </aside>
+
+  <main>
+    <div class="banner hidden" id="verify-banner">
+      <b>Verify your email to unlock your account.</b> We sent a link to <span id="vb-email"></span>.
+      Until it's verified the map shows Zip Codes only and areas can't be saved.
+      <div class="actions">
+        <button class="btn sm" id="vb-check" type="button">I've verified it</button>
+        <button class="btn ghost sm" id="vb-resend" type="button">Resend the email</button>
+        <span class="note" id="vb-note"></span>
+      </div>
+    </div>
+
+    <!-- profile -->
+    <section data-section="profile">
+      <div class="card">
+        <h2>Profile</h2>
+        <p class="d">Your name, username and contact details.</p>
+        <form id="f-profile" novalidate>
+          <div class="grid">
+            <label>Full name<input id="p-name" maxlength="80" autocomplete="name"/></label>
+            <label>Username<input id="p-username" maxlength="24" autocomplete="username"/><span class="hint" id="p-username-hint"></span></label>
+            <label><span>Email<span id="p-email-badge"></span></span><input id="p-email" readonly/><span class="hint">To change your email, contact support.</span></label>
+            <label>Phone<input id="p-phone" type="tel" autocomplete="tel" placeholder="(713) 555-0100"/><span class="hint"></span></label>
+          </div>
+          <div class="actions">
+            <button class="btn" type="submit" id="p-save">Save changes</button>
+            <span class="note" id="p-note"></span>
+          </div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>Plan</h2>
+        <dl class="facts">
+          <dt>Plan</dt><dd id="f-plan"></dd>
+          <dt>Member since</dt><dd id="f-since">—</dd>
+        </dl>
+        <p class="d" style="margin:.75rem 0 0">Paid plans with more tools are coming soon.</p>
+      </div>
+    </section>
+
+    <!-- security -->
+    <section data-section="security" class="hidden">
+      <div class="card" id="pw-card">
+        <h2>Change password</h2>
+        <p class="d">Enter your current password, then the new one.</p>
+        <form id="f-password" novalidate>
+          <div class="grid">
+            <label>Current password<input id="pw-current" type="password" autocomplete="current-password"/></label>
+            <span></span>
+            <label>New password<input id="pw-new" type="password" autocomplete="new-password"/><span class="hint">At least 8 characters, with a letter and a number.</span></label>
+            <label>Confirm new password<input id="pw-new2" type="password" autocomplete="new-password"/></label>
+          </div>
+          <div class="actions">
+            <button class="btn" type="submit" id="pw-save">Update password</button>
+            <button class="btn ghost" type="button" id="pw-reset">Email me a reset link instead</button>
+            <span class="note" id="pw-note"></span>
+          </div>
+        </form>
+      </div>
+      <div class="card hidden" id="google-card">
+        <h2>Password</h2>
+        <p class="d" style="margin:0">You sign in with Google, so there is no RESDOGS password. Manage it in your Google account.</p>
+      </div>
+      <div class="card danger-zone">
+        <h2>Delete account</h2>
+        <p class="d">Removes your profile, your saved areas and your login. This cannot be undone.</p>
+        <div id="del-start" class="actions" style="margin-top:0">
+          <button class="btn danger" type="button" id="del-open">Delete my account…</button>
+        </div>
+        <form id="f-delete" class="hidden" novalidate>
+          <div class="grid">
+            <label id="del-pw-wrap">Your password<input id="del-pw" type="password" autocomplete="current-password"/></label>
+            <label>Type DELETE to confirm<input id="del-confirm" autocomplete="off"/></label>
+          </div>
+          <div class="actions">
+            <button class="btn danger" type="submit" id="del-go">Permanently delete</button>
+            <button class="btn ghost" type="button" id="del-cancel">Cancel</button>
+            <span class="note" id="del-note"></span>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- appearance -->
+    <section data-section="appearance" class="hidden">
+      <div class="card">
+        <h2>Appearance</h2>
+        <p class="d">Day is a light theme; Night is the original dark look. The choice is remembered on this device.</p>
+        <div class="theme-switch" role="group" aria-label="Theme">
+          <button type="button" data-theme-value="day"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span>Day</span></button>
+          <button type="button" data-theme-value="night"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><span>Night</span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- saved areas -->
+    <section data-section="areas" class="hidden">
+      <div class="card">
+        <h2>Saved areas</h2>
+        <p class="d">Areas you saved from the map with <b>Save</b>. Open one to see it again, with the metric and filters you had.</p>
+        <ul class="areas" id="areas-list"><li class="empty">Loading…</li></ul>
+      </div>
+    </section>
+  </main>
+</div>
+
+<p style="text-align:center;font-size:.78rem;color:var(--fg-muted);padding:0 1rem 2rem">
+  <a href="/terms" style="color:inherit">Terms of Use</a> · <a href="/privacy" style="color:inherit">Privacy Policy</a> · <a href="/contact" style="color:inherit">Contact Us</a></p>
+<script type="module" src="/static/account.js?v={{ v }}"></script>
+<script type="module">
+  import {
+    getAuth, EmailAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup,
+    updatePassword, sendPasswordResetEmail, updateProfile,
+  } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+
+  const $ = (id) => document.getElementById(id);
+  const BOUNDARY_NAMES = {{ boundary_names|tojson }};
+  let me = null;
+  let leaving = false;     // signing out on purpose: no bounce to /login
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function note(id, text, ok) { const el = $(id); el.textContent = text || ''; el.className = 'note' + (text ? (ok ? ' ok' : ' err') : ''); }
+  function prettyPhone(p) {
+    const m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(p || '');
+    return m ? `(${m[1]}) ${m[2]}-${m[3]}` : (p || '');
+  }
+
+  async function api(path, opts = {}) {
+    const token = await window.RESDOGS_AUTH.token();
+    const res = await fetch(path, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+    return body;
+  }
+
+  // ── sections (#profile, #security, #appearance, #areas) ──────────────────
+  const VIEWS = ['profile', 'security', 'appearance', 'areas'];
+  function show() {
+    const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'profile';
+    document.querySelectorAll('[data-section]').forEach((s) => s.classList.toggle('hidden', s.dataset.section !== v));
+    document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === v));
+    if (v === 'areas') loadAreas();
+  }
+  window.addEventListener('hashchange', show);
+
+  // ── account ──────────────────────────────────────────────────────────────
+  function render(account) {
+    if (leaving) return;
+    me = account;
+    if (!account.signedIn) { location.replace('/login?next=' + encodeURIComponent('/account' + location.hash)); return; }
+    $('loading').classList.add('hidden');
+    $('page').classList.remove('hidden');
+    const planName = { free: 'Free', basic: 'Basic', premium: 'Premium', enterprise: 'Enterprise' }[account.plan] || 'Free';
+    $('who-name').textContent = account.username || account.name || account.email;
+    $('who-sub').textContent = account.email;
+    $('cms-link').classList.toggle('hidden', !(account.isAdmin || account.plan === 'enterprise'));
+    $('verify-banner').classList.toggle('hidden', account.access !== 'unverified');
+    $('vb-email').textContent = account.email;
+    if (!$('p-name').dataset.touched) {
+      $('p-name').value = account.name || '';
+      $('p-username').value = account.username || '';
+      $('p-phone').value = prettyPhone(account.phone);
+    }
+    $('p-email').value = account.email || '';
+    $('p-email-badge').innerHTML = account.verified ? '<span class="badge ok">Verified</span>' : '<span class="badge warn">Not verified</span>';
+    // With the access switch off every member sees everything, so the
+    // stored plan is what to show.
+    $('f-plan').textContent = account.gateEnabled === false && !account.isAdmin && account.plan === 'premium' ? 'Free (full access during launch)' : planName;
+    const user = window.RESDOGS_AUTH.user;
+    const created = user && user.metadata && user.metadata.creationTime;
+    $('f-since').textContent = created ? new Date(created).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '—';
+    const google = account.provider === 'google.com';
+    $('pw-card').classList.toggle('hidden', google);
+    $('google-card').classList.toggle('hidden', !google);
+    $('del-pw-wrap').classList.toggle('hidden', google);
+    show();
+  }
+  window.addEventListener('resdogs:account', (e) => render(e.detail));
+  if (window.RESDOGS_ACCOUNT) render(window.RESDOGS_ACCOUNT);
+
+  $('signout').addEventListener('click', async () => { leaving = true; await window.RESDOGS_AUTH.signOut(); location.href = '/map'; });
+
+  // ── verify banner ────────────────────────────────────────────────────────
+  $('vb-check').addEventListener('click', async () => {
+    const ok = await window.RESDOGS_AUTH.recheck();
+    note('vb-note', ok ? 'Verified — thanks!' : "Not verified yet. Open the link in the email first.", ok);
+  });
+  $('vb-resend').addEventListener('click', async () => {
+    try { await window.RESDOGS_AUTH.resendVerification(); note('vb-note', 'Sent. It can take a minute to arrive.', true); }
+    catch (err) { note('vb-note', err.code === 'auth/too-many-requests' ? 'Too many requests. Try again later.' : String(err.message || err)); }
+  });
+
+  // ── profile ──────────────────────────────────────────────────────────────
+  ['p-name', 'p-username', 'p-phone'].forEach((id) => $(id).addEventListener('input', () => { $('p-name').dataset.touched = '1'; }));
+  const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.]{1,22}[A-Za-z0-9]$/;
+  let uTimer = null;
+  $('p-username').addEventListener('input', () => {
+    clearTimeout(uTimer);
+    uTimer = setTimeout(async () => {
+      const v = $('p-username').value.trim(), hint = $('p-username-hint');
+      if (!v || (me && v === me.username)) { hint.textContent = ''; return; }
+      if (!USERNAME_RE.test(v) || v.includes('..')) { hint.textContent = 'Letters, numbers, . and _ (3 to 24 characters).'; hint.className = 'hint err'; return; }
+      try {
+        const r = await api('/api/account/username-available?u=' + encodeURIComponent(v));
+        hint.textContent = r.available ? 'Available' : (r.reason || 'That username is taken');
+        hint.className = 'hint ' + (r.available ? 'ok' : 'err');
+      } catch (err) { hint.textContent = ''; }
+    }, 350);
+  });
+  $('f-profile').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('p-save');
+    btn.disabled = true;
+    note('p-note', '');
+    try {
+      const out = await api('/api/account/profile', { method: 'POST', body: JSON.stringify({
+        name: $('p-name').value, username: $('p-username').value, phone: $('p-phone').value,
+      }) });
+      const user = window.RESDOGS_AUTH.user;
+      if (user && user.displayName !== out.name) await updateProfile(user, { displayName: out.name }).catch(() => {});
+      delete $('p-name').dataset.touched;
+      $('p-username-hint').textContent = '';
+      note('p-note', 'Saved.', true);
+      await window.RESDOGS_AUTH.refresh();
+    } catch (err) {
+      note('p-note', err.message);
+    }
+    btn.disabled = false;
+  });
+
+  // ── password ─────────────────────────────────────────────────────────────
+  const passwordOk = (v) => v.length >= 8 && /[A-Za-z]/.test(v) && /\d/.test(v);
+  const AUTH_ERR = {
+    'auth/invalid-credential': 'The current password is not correct.',
+    'auth/wrong-password': 'The current password is not correct.',
+    'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
+    'auth/weak-password': 'Choose a stronger password.',
+    'auth/requires-recent-login': 'Please sign in again, then retry.',
+  };
+  const authErr = (err) => AUTH_ERR[err && err.code] || String((err && err.message) || err);
+
+  async function reauth(password) {
+    const user = window.RESDOGS_AUTH.user;
+    if (me.provider === 'google.com') return reauthenticateWithPopup(user, new GoogleAuthProvider());
+    return reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+  }
+
+  $('f-password').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const cur = $('pw-current').value, pw = $('pw-new').value, pw2 = $('pw-new2').value;
+    if (!cur) return note('pw-note', 'Enter your current password.');
+    if (!passwordOk(pw)) return note('pw-note', 'The new password needs at least 8 characters, with a letter and a number.');
+    if (pw !== pw2) return note('pw-note', 'The new passwords do not match.');
+    if (pw === cur) return note('pw-note', 'The new password is the same as the current one.');
+    const btn = $('pw-save');
+    btn.disabled = true;
+    try {
+      await reauth(cur);
+      await updatePassword(window.RESDOGS_AUTH.user, pw);
+      $('f-password').reset();
+      note('pw-note', 'Password updated.', true);
+    } catch (err) { note('pw-note', authErr(err)); }
+    btn.disabled = false;
+  });
+  $('pw-reset').addEventListener('click', async () => {
+    try { await sendPasswordResetEmail(getAuth(), me.email); note('pw-note', `A reset link was sent to ${me.email}.`, true); }
+    catch (err) { note('pw-note', authErr(err)); }
+  });
+
+  // ── delete account ───────────────────────────────────────────────────────
+  $('del-open').addEventListener('click', () => { $('del-start').classList.add('hidden'); $('f-delete').classList.remove('hidden'); });
+  $('del-cancel').addEventListener('click', () => { $('f-delete').reset(); $('f-delete').classList.add('hidden'); $('del-start').classList.remove('hidden'); note('del-note', ''); });
+  $('f-delete').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if ($('del-confirm').value.trim() !== 'DELETE') return note('del-note', 'Type DELETE to confirm.');
+    if (me.provider !== 'google.com' && !$('del-pw').value) return note('del-note', 'Enter your password.');
+    const btn = $('del-go');
+    btn.disabled = true;
+    try {
+      await reauth($('del-pw').value);
+      await window.RESDOGS_AUTH.token(true);     // a token with a fresh sign-in time
+      await api('/api/account/delete', { method: 'POST', body: '{}' });
+      leaving = true;
+      await window.RESDOGS_AUTH.signOut().catch(() => {});
+      location.replace('/');
+    } catch (err) {
+      note('del-note', authErr(err));
+      btn.disabled = false;
+    }
+  });
+
+  // ── saved areas ──────────────────────────────────────────────────────────
+  async function loadAreas() {
+    const list = $('areas-list');
+    if (!me) return;
+    if (me.access !== 'member') {
+      list.innerHTML = '<li class="empty">Verify your email to save areas from the map.</li>';
+      return;
+    }
+    list.innerHTML = '<li class="empty">Loading…</li>';
+    try {
+      const { areas } = await api('/api/account/areas');
+      if (!areas.length) {
+        list.innerHTML = '<li class="empty">No saved areas yet. On the map, select one or more areas and press <b>Save</b>.</li>';
+        return;
+      }
+      list.innerHTML = areas.map((a) => {
+        const when = a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '';
+        const n = a.ids.length;
+        return `<li data-id="${esc(a.id)}">
+          <div class="meta"><b>${esc(a.name)}</b>
+          <span>${esc(BOUNDARY_NAMES[a.boundary] || a.boundary)} · ${n} area${n === 1 ? '' : 's'}${when ? ' · saved ' + esc(when) : ''}</span></div>
+          <a class="btn sm" href="/map?area=${encodeURIComponent(a.id)}">Open on map</a>
+          <button class="btn ghost sm" type="button" data-del>Delete</button></li>`;
+      }).join('');
+      list.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+        const li = b.closest('li');
+        const name = li.querySelector('b').textContent;
+        if (!confirm(`Delete the saved area "${name}"?`)) return;
+        b.disabled = true;
+        try {
+          await api('/api/account/areas/delete', { method: 'POST', body: JSON.stringify({ id: li.dataset.id }) });
+          loadAreas();
+        } catch (err) { alert(err.message); b.disabled = false; }
+      }));
+    } catch (err) {
+      list.innerHTML = `<li class="empty">Could not load your saved areas (${esc(err.message)}).</li>`;
+    }
+  }
+</script>
+</body>
+</html>

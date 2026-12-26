@@ -1,0 +1,87 @@
+{% extends "_doc_base.html" %}
+{% block title %}Privacy Policy{% endblock %}
+{% block description %}What RESDOGS collects, why, and the choices you have.{% endblock %}
+{% block content %}
+<article class="doc">
+  <h1>Privacy Policy</h1>
+  <p class="meta">Effective {{ terms_version }} · Version {{ terms_version }}</p>
+
+  <p>This Privacy Policy explains how ResDogs Realty ("RESDOGS", "we", "us") collects, uses and shares information when you use resdogs.app and its related services (the "Service"). It is part of our <a href="/terms">Terms of Use</a>.</p>
+
+  <div class="box">
+    <p style="margin:0"><b>In short:</b> we collect what you give us to run your account (name, username, email, phone, saved areas, messages) plus basic technical data. We use it to provide and protect the Service. We do <b>not</b> sell your personal information or use it for targeted advertising. You can view, correct or delete your account at any time.</p>
+  </div>
+
+  <h2>1. Information we collect</h2>
+  <h3>Information you give us</h3>
+  <ul>
+    <li><b>Account details:</b> your name, username, email address and phone number. If you sign in with Google, we receive your name and email from Google.</li>
+    <li><b>Password:</b> handled by our authentication provider (Google Firebase). We never see or store your password.</li>
+    <li><b>Saved areas:</b> the names you give saved selections, the areas selected, and the metric, period and filters saved with them.</li>
+    <li><b>Messages:</b> what you send through the <a href="/contact">Contact Us</a> form (name, email, optional phone, topic and message).</li>
+    <li><b>AI assistant:</b> the questions you type and the map context sent with them (for example the selected boundary, metric and area names).</li>
+    <li><b>Consent records:</b> the date and version of the Terms and this Policy you accepted.</li>
+  </ul>
+  <h3>Information collected automatically</h3>
+  <ul>
+    <li><b>Technical data:</b> IP address, browser and device type, pages and API requests, and timestamps, recorded in server and security logs.</li>
+    <li><b>Browser storage:</b> we store a few items in your browser's local storage: your sign-in session (set by Firebase), your Day/Night theme, report-card layout, investment-calculator inputs and whether you are a signed-in member. These are used only to make the Service work and are not used to track you across other sites. We do not use advertising cookies or third-party analytics.</li>
+    <li><b>Bot protection:</b> on sign-up and Contact Us, Cloudflare Turnstile checks that a human is present, using signals from your browser.</li>
+  </ul>
+
+  <h2>2. How we use information</h2>
+  <ul>
+    <li>to create and secure your account, verify your email and let you sign in;</li>
+    <li>to provide features such as saved areas, reports and the AI assistant;</li>
+    <li>to answer your messages and provide support;</li>
+    <li>to send service emails (verification, password reset, important changes). We do not send marketing email without your consent;</li>
+    <li>to prevent fraud, abuse, scraping and bots, and to enforce our Terms;</li>
+    <li>to maintain, debug and improve the Service;</li>
+    <li>to comply with law.</li>
+  </ul>
+
+  <h2>3. How we share information</h2>
+  <p>We do not sell or rent your personal information. We share it only with service providers that process it for us, under their own privacy and security commitments:</p>
+  <ul>
+    <li><b>Google Firebase</b> (authentication and the account database), and <b>Google sign-in</b> if you choose it;</li>
+    <li><b>Google Gemini</b> (the AI model that answers assistant questions);</li>
+    <li><b>Vercel</b> (website hosting and logs);</li>
+    <li><b>Cloudflare</b> (bot protection and file storage);</li>
+    <li>our <b>email provider</b>, to deliver Contact Us messages to our team;</li>
+    <li><b>OpenStreetMap</b> tile servers, which receive your IP address when your browser loads map images.</li>
+  </ul>
+  <p>We may also disclose information if required by law or legal process, to protect the rights, safety or property of RESDOGS, our users or others, or as part of a merger, acquisition or sale of assets (in which case this Policy continues to apply).</p>
+  <p>Advertisers in the "Local professionals" strip do not receive your personal information from us. If you click an advertiser's link, their own privacy policy applies.</p>
+
+  <h2>4. Retention</h2>
+  <ul>
+    <li>Account data and saved areas: until you delete your account.</li>
+    <li>Contact messages: as long as needed to handle your request and keep a reasonable record, then deleted.</li>
+    <li>Logs: for a limited period for security and debugging.</li>
+  </ul>
+  <p>When you delete your account, we delete your profile, username and saved areas and your login right away. Copies in backups or logs expire on their normal schedule.</p>
+
+  <h2>5. Your choices and rights</h2>
+  <ul>
+    <li><b>Access and correct:</b> view and edit your name, username and phone in <a href="/account#profile">Account → Profile</a>.</li>
+    <li><b>Delete:</b> delete your account in <a href="/account#security">Account → Password &amp; security</a>.</li>
+    <li><b>Other requests:</b> for a copy of your data or any other privacy request, use the <a href="/contact">Contact Us</a> form and choose "Privacy request". We will respond within 45 days, as required by Texas law.</li>
+  </ul>
+  <p>Texas residents have rights under the Texas Data Privacy and Security Act, including to confirm whether we process your personal data, to access, correct and delete it, to obtain a portable copy, and to opt out of the sale of personal data, targeted advertising and certain profiling. We do not sell personal data or use it for targeted advertising or profiling. If we decline your request, you may appeal by replying to our answer, and if you are not satisfied with the result you may contact the Texas Attorney General. Residents of other states may have similar rights, and we will honor them as the law requires.</p>
+
+  <h2>6. Security</h2>
+  <p>We use industry-standard measures: encrypted connections (HTTPS), passwords handled by Firebase, email verification, access controls on our database and administrative tools, and bot protection. No system is completely secure, so please use a unique password and tell us if you suspect a problem.</p>
+
+  <h2>7. Children</h2>
+  <p>The Service is not intended for anyone under 18, and we do not knowingly collect personal information from children. If you believe a child has given us information, contact us and we will delete it.</p>
+
+  <h2>8. Where data is processed</h2>
+  <p>We are based in Texas, and our providers may process data in the United States and other countries.</p>
+
+  <h2>9. Changes to this Policy</h2>
+  <p>We may update this Policy. The version date at the top shows when it last changed. For material changes we will give notice on the Service or by email.</p>
+
+  <h2>10. Contact</h2>
+  <p>Questions or requests: use the <a href="/contact">Contact Us</a> form.</p>
+</article>
+{% endblock %}
