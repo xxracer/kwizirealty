@@ -144,12 +144,12 @@ You answer ONLY with the internal data of this platform.
 """.strip()
 
 
-def _gemini(contents: list, tools: bool = True) -> dict:
+def _gemini(contents: list, context: dict, tools: bool = True) -> dict:
     key = fd._env("GOOGLE_GENERATIVE_AI_API_KEY") or fd._env("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GOOGLE_GENERATIVE_AI_API_KEY is not configured")
     body = {
-        "systemInstruction": {"parts": [{"text": _system_prompt(_CONTEXT.get("value") or {})}]},
+        "systemInstruction": {"parts": [{"text": _system_prompt(context)}]},
         "contents": contents,
         "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900},
     }
@@ -168,8 +168,6 @@ def _gemini(contents: list, tools: bool = True) -> dict:
         raw = exc.read().decode("utf-8", "replace")
         raise RuntimeError(f"Gemini HTTP {exc.code}: {raw[:300]}") from None
 
-
-_CONTEXT = {"value": {}}
 
 
 def _match_areas(boundary: str, terms: list[str], limit: int = 8) -> list[int]:
@@ -292,9 +290,22 @@ def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
     return {"ok": False, "error": "unknown tool"}, None
 
 
+def _follow(context: dict, action: dict) -> None:
+    """Apply a map-changing action to the context used by later tool calls."""
+    kind = action.get("type")
+    if kind == "set_boundary":
+        context["boundary"] = action.get("boundary")
+    elif kind == "set_metric":
+        context["metric"] = action.get("metric")
+    elif kind == "set_period":
+        context["period"] = action.get("period")
+    elif kind == "set_filters":
+        base = context.get("filters") if isinstance(context.get("filters"), dict) else {}
+        context["filters"] = {**base, **(action.get("filters") or {})}
+
+
 def reply(messages: list[dict], context: dict) -> dict:
     """Run the chat turn: model -> tools -> model -> {reply, actions}."""
-    _CONTEXT["value"] = context or {}
     contents = []
     for m in messages or []:
         role = "model" if m.get("role") == "assistant" else "user"
@@ -306,7 +317,11 @@ def reply(messages: list[dict], context: dict) -> dict:
         return {"reply": "Tell me which area or what you would like to analyse.", "actions": []}
 
     actions = []
-    data = _gemini(contents)
+    # The map as the user will see it: a tool that switches the boundary,
+    # metric, period or filters changes what the NEXT tool call in this turn
+    # works on (e.g. "set ZIP codes" then "stats for 77494").
+    context = dict(context or {})
+    data = _gemini(contents, context)
     for _ in range(3):
         cand = (data.get("candidates") or [{}])[0]
         parts = ((cand.get("content") or {}).get("parts")) or []
@@ -328,9 +343,10 @@ def reply(messages: list[dict], context: dict) -> dict:
                 result, action = {"ok": False, "error": str(exc)[:200]}, None
             if action:
                 actions.append(action)
+                _follow(context, action)
             responses.append({"functionResponse": {"name": name, "response": result}})
         contents.append({"role": "user", "parts": responses})
-        data = _gemini(contents)
+        data = _gemini(contents, context)
 
     cand = (data.get("candidates") or [{}])[0]
     parts = ((cand.get("content") or {}).get("parts")) or []
