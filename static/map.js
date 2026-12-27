@@ -858,9 +858,18 @@
   const TS_MIN_N = 5;                   // fewer closings than this: too thin for the tiles
   let tsSeq = 0;
 
+  /** The card says what it plots: "Time Series · Sales Price". */
+  function setTimeSeriesTitle() {
+    const t = $('#ts-title');
+    if (!t) return;
+    const m = B.metrics.find((x) => x.key === state.metric);
+    t.textContent = `Time Series · ${(m && m.label) || state.metric}`;
+  }
+
   async function loadTimeSeries() {
     const host = $('#time-series');
     if (!host) return;
+    setTimeSeriesTitle();
     const seq = ++tsSeq;
     if (!host.querySelector('.ts-chart')) host.innerHTML = '<div class="empty-state">Loading the time series…</div>';
     else host.classList.add('ts-busy');
@@ -906,6 +915,7 @@
   function renderTimeSeries(d) {
     const host = $('#time-series');
     if (!host) return;
+    setTimeSeriesTitle();
     if (!d || d.status !== 'ok') {
       host.innerHTML = `${tsGrainBar(d)}<div class="empty-state">${escapeHtml((d && d.message) || 'No data for this selection.')}</div>`;
       wireTimeSeries(host, d);
@@ -3021,7 +3031,13 @@
   const mapWindows = new Map(); // title -> element
   let mapWindowTop = 1;         // z-index of the front-most box
 
+  // A card's key for its map box: data-key when the visible title changes
+  // (the Time Series title names the metric), else the title itself.
   function cardTitle(card) {
+    const t = card.querySelector('.card-title');
+    return t ? (t.dataset.key || t.textContent.trim()) : 'Report';
+  }
+  function cardLabel(card) {
     const t = card.querySelector('.card-title');
     return t ? t.textContent.trim() : 'Report';
   }
@@ -3103,7 +3119,7 @@
     head.className = 'map-window-head';
     const label = document.createElement('span');
     label.className = 'map-window-title';
-    label.textContent = title;
+    label.textContent = cardLabel(card);
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'map-window-close';
@@ -3149,7 +3165,11 @@
     if (!mapWindows.size) return;
     $$('#report .card').forEach((card) => {
       const win = mapWindows.get(cardTitle(card));
-      if (win) fillWindowBody(win, card);
+      if (win) {
+        fillWindowBody(win, card);
+        const label = win.querySelector('.map-window-title');
+        if (label) label.textContent = cardLabel(card);
+      }
     });
   }
 
