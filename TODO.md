@@ -29,6 +29,9 @@ then redeploy.
 - [ ] Real sign-up on resdogs.app: verification email arrives and unlocks the map.
 - [ ] Optional: Firebase console → Authentication → Templates — sender name and
       wording of the verification / password-reset emails.
-- [ ] Legal review of `/terms` and `/privacy` by counsel. If ResDogs Realty is a
-      licensed TREC brokerage, add the "Information About Brokerage Services" and
-      "Consumer Protection Notice" links; check HAR's MLS display rules.
+- [ ] Legal review of `/terms` and `/privacy` by counsel (now Kwizi Rent LLC dba
+      Kwizi Realty, LLC, version 2026-12-26).
+- [ ] TREC: as a licensed brokerage, the site footer needs links to the
+      "Information About Brokerage Services" (IABS, form IABS 1-1, filled in with
+      the broker's details) and the TREC "Consumer Protection Notice".
+- [ ] Check HAR's MLS data display / attribution rules for the sales data.

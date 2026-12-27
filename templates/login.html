@@ -133,7 +133,7 @@
       <span class="hint">At least 8 characters, with a letter and a number.</span>
       <!-- Humans never see or fill this field; bots do. -->
       <div class="hp" aria-hidden="true"><label>Website<input id="r-website" tabindex="-1" autocomplete="off"/></label></div>
-      <label class="check"><input type="checkbox" id="r-terms"/><span>I agree to the <a href="/terms" target="_blank">Terms of Use</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
+      <label class="check"><input type="checkbox" id="r-terms"/><span>I agree to the <a href="/terms" target="_blank">Terms and Conditions</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
       {% if turnstile_site_key %}<div class="cf-turnstile" id="r-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="dark"></div>{% endif %}
       <button type="submit" class="submit" id="r-submit">Create account</button>
       <ul class="perks">
@@ -177,7 +177,7 @@
         <span class="hint" id="c-username-hint"></span>
       </label>
       <label>Phone<input type="tel" id="c-phone" autocomplete="tel" placeholder="(713) 555-0100" required/></label>
-      <label class="check" id="c-terms-wrap"><input type="checkbox" id="c-terms"/><span>I agree to the <a href="/terms" target="_blank">Terms of Use</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
+      <label class="check" id="c-terms-wrap"><input type="checkbox" id="c-terms"/><span>I agree to the <a href="/terms" target="_blank">Terms and Conditions</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</span></label>
       <button type="submit" class="submit" id="c-submit">Save and continue</button>
     </form>
     <button class="ghost hidden" type="button" id="c-skip">Skip for now</button>
@@ -367,7 +367,7 @@
     if (!phoneOk(phone)) return say('Enter a 10-digit phone number (or + and the country code).');
     if (!passwordOk(pw)) return say('The password needs at least 8 characters, with a letter and a number.');
     if (pw !== pw2) return say('The passwords do not match.');
-    if (!$('r-terms').checked) return say('Please accept the Terms of Use and Privacy Policy.');
+    if (!$('r-terms').checked) return say('Please accept the Terms and Conditions and Privacy Policy.');
     const tsField = document.querySelector('#r-turnstile [name="cf-turnstile-response"]');
     const turnstile = tsField ? tsField.value : '';
     if ($('r-turnstile') && !turnstile) return say("Please complete the 'I am human' check.");
@@ -456,7 +456,7 @@
     if (!name) return say('Enter your name.');
     if (!usernameOk(username)) return say('Choose a valid username.');
     if (!phoneOk(phone)) return say('Enter a 10-digit phone number (or + and the country code).');
-    if ($('c-terms').dataset.needed && !$('c-terms').checked) return say('Please accept the Terms of Use and Privacy Policy.');
+    if ($('c-terms').dataset.needed && !$('c-terms').checked) return say('Please accept the Terms and Conditions and Privacy Policy.');
     const btn = $('c-submit');
     working(btn, true);
     try {

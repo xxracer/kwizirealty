@@ -527,8 +527,8 @@ def clean_phone(raw) -> str:
     return "+1" + digits
 
 
-# The Terms of Use / Privacy Policy version a user accepted (templates/terms.html).
-TERMS_VERSION = "2026-12-25"
+# The Terms and Conditions / Privacy Policy version a user accepted (templates/terms.html).
+TERMS_VERSION = "2026-12-26"
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 
@@ -549,7 +549,7 @@ def register(data: dict) -> dict:
     email. Any failure after the login exists removes it again.
     """
     if data.get("acceptTerms") is not True:
-        raise HTTPException(status_code=400, detail="Please accept the Terms of Use and Privacy Policy")
+        raise HTTPException(status_code=400, detail="Please accept the Terms and Conditions and Privacy Policy")
     name = " ".join(str(data.get("name") or "").split())
     if not 1 <= len(name) <= 80:
         raise HTTPException(status_code=400, detail="Enter your name")
