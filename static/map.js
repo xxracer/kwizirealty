@@ -1156,10 +1156,11 @@
   }
 
   /** Small line of the last values, for a series' trend at a glance. */
-  function moSpark(hist, color, w = 120, h = 30) {
+  // `range` = [lo, hi] puts several sparklines on one scale (the two rates).
+  function moSpark(hist, color, w = 120, h = 30, range = null) {
     const v = (hist || []).map((x) => x[1]).filter((x) => x != null);
     if (v.length < 2) return '';
-    const lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+    const lo = range ? range[0] : Math.min(...v), hi = range ? range[1] : Math.max(...v), span = hi - lo || 1;
     const pts = v.map((y, i) => `${((i / (v.length - 1)) * (w - 4) + 2).toFixed(1)},${(h - 3 - ((y - lo) / span) * (h - 6)).toFixed(1)}`);
     const last = pts[pts.length - 1].split(',');
     return `<svg class="mo-spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><polyline points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="2.4" fill="${color}"/></svg>`;
@@ -1175,29 +1176,39 @@
     const chg = (a, b, opts = {}) => {       // a = now, b = then
       if (a == null || b == null || (!opts.pts && !b)) return '';
       const d = opts.pts ? a - b : ((a - b) / Math.abs(b)) * 100;
-      if (Math.abs(d) < 0.05) return `<span class="mo-chg flat">±0${opts.pts ? '' : '%'}</span>`;
+      // Flat only when it rounds to zero at the shown precision (2 decimals for pts, 1 for %).
+      if (Math.abs(d) < (opts.pts ? 0.005 : 0.05)) return `<span class="mo-chg flat">±0${opts.pts ? '' : '%'}</span>`;
       const good = opts.upGood == null ? null : (d > 0) === opts.upGood;
       return `<span class="mo-chg ${good == null ? 'flat' : good ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d).toFixed(opts.pts ? 2 : 1)}${opts.pts ? (opts.unit || '') : '%'}</span>`;
     };
     const num = (v) => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
 
-    // 1. Mortgage rates
+    // 1. Mortgage rates: one column per rate, each with its own 12-month
+    // chart; both charts share one scale so the gap between them reads true.
     const r30 = S.rate30 || {}, r15 = S.rate15 || {};
-    const rates = r30.status === 'ok' ? `
+    const histVals = (r) => (r.status === 'ok' ? (r.history || []).map((x) => x[1]).filter((x) => x != null) : []);
+    const allRates = [...histVals(r30), ...histVals(r15)];
+    const rateRange = allRates.length ? [Math.min(...allRates), Math.max(...allRates)] : null;
+    const pts = { pts: true, unit: ' pts', upGood: false };
+    // Cash Flow amortizes over 30 years (n = 360), so only the 30-year rate offers the button.
+    const rateCol = (r, label, color, useButton) => {
+      if (r.status !== 'ok') return `<div class="mo-rate"><div class="mo-k">${label}</div><div class="mo-big">—</div><div class="mo-sub">unavailable right now</div></div>`;
+      const v = histVals(r);
+      return `
+        <div class="mo-rate">
+          <div class="mo-k"><span class="mo-dot" style="background:${color}"></span>${label}</div>
+          <div class="mo-big">${r.value.toFixed(2)}%</div>
+          <div class="mo-sub">${chg(r.value, r.prev, pts)} vs 4 weeks · ${chg(r.value, r.yearAgo, pts)} vs a year ago</div>
+          <div class="mo-spark-box">${moSpark(r.history, color, 200, 46, rateRange)}
+            <div class="mo-sub">last 12 months${v.length ? ` · low ${Math.min(...v).toFixed(2)}% · high ${Math.max(...v).toFixed(2)}%` : ''}</div></div>
+          <div class="mo-sub">Freddie Mac, week of ${fmtDate(r.date)}</div>
+          ${useButton ? `<button type="button" class="mo-use" data-mo-use-rate="${r.value}">Use ${r.value.toFixed(2)}% in Cash Flow</button>` : ''}
+        </div>`;
+    };
+    const rates = r30.status === 'ok' || r15.status === 'ok' ? `
       <div class="mo-rates">
-        <div class="mo-rate">
-          <div class="mo-k">30-year fixed</div>
-          <div class="mo-big">${r30.value.toFixed(2)}%</div>
-          <div class="mo-sub">${chg(r30.value, r30.prev, { pts: true, unit: ' pts', upGood: false })} vs 4 weeks · ${chg(r30.value, r30.yearAgo, { pts: true, unit: ' pts', upGood: false })} vs a year ago</div>
-          <div class="mo-sub">Freddie Mac, week of ${fmtDate(r30.date)}</div>
-        </div>
-        <div class="mo-spark-box">${moSpark(r30.history, '#60a5fa', 160, 44)}<div class="mo-sub">last 12 months</div></div>
-        <div class="mo-rate">
-          <div class="mo-k">15-year fixed</div>
-          <div class="mo-big sm">${r15.status === 'ok' ? `${r15.value.toFixed(2)}%` : '—'}</div>
-          <div class="mo-sub">${r15.status === 'ok' ? `${chg(r15.value, r15.yearAgo, { pts: true, unit: ' pts', upGood: false })} vs a year ago` : ''}</div>
-          <button type="button" class="mo-use" data-mo-use-rate="${r30.value}">Use ${r30.value.toFixed(2)}% in Cash Flow</button>
-        </div>
+        ${rateCol(r30, '30-year fixed', '#60a5fa', true)}
+        ${rateCol(r15, '15-year fixed', '#a78bfa', false)}
       </div>` : '<div class="empty">Mortgage rates are unavailable right now.</div>';
 
     // 2. Today's market from our MLS data (all of Houston)
