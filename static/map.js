@@ -1917,11 +1917,20 @@
     $('#map-overlay').hidden = false;
   }
   function hideOverlay() { $('#map-overlay').hidden = true; }
+  // One message at a time: a new one replaces the current one (and restarts
+  // its timer) instead of stacking on top of it.
+  let toastEl = null, toastTimer = 0;
   function toast(msg) {
-    const el = document.createElement('div');
-    el.className = 'toast'; el.textContent = msg;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 4000);
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'toast';
+      toastEl.setAttribute('role', 'status');
+      toastEl.setAttribute('aria-live', 'polite');
+    }
+    toastEl.textContent = msg;
+    if (!toastEl.isConnected) document.body.appendChild(toastEl);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.remove(), 4000);
   }
 
   function initSections() {

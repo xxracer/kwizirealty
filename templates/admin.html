@@ -2280,12 +2280,19 @@
   let adPicture = null;           // { blob, url } of the prepared picture
   const AD_PIC_MAX = 640;         // same as the server; the card shows ~56 px
 
+  // One message at a time: a new one replaces the current one.
+  let toastEl = null, toastTimer = 0;
   function toast(message, type = 'success') {
-    const el = document.createElement('div');
-    el.className = `toast-cms ${type}`;
-    el.textContent = message;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 3200);
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.setAttribute('role', 'status');
+      toastEl.setAttribute('aria-live', 'polite');
+    }
+    toastEl.className = `toast-cms ${type}`;
+    toastEl.textContent = message;
+    if (!toastEl.isConnected) document.body.appendChild(toastEl);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.remove(), 3200);
   }
 
   // Pictures: decoded in the browser (TIFF with a small decoder), shrunk and
