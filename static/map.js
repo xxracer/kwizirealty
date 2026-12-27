@@ -251,6 +251,10 @@
   function onClickPolygon(e) {
     if (document.body.classList.contains('plan-locked')) return;
     if (state.tool !== 'select' || !e.features.length) return;
+    // Releasing the mouse after a box or lasso also fires a click, after the
+    // tool has already switched back to Select: without this it replaced the
+    // whole drawn selection with the one area under the cursor.
+    if (performance.now() - (state.drawEndedAt || 0) < 400) return;
     if (pointUnder(e)) return;
     const i = polyIdOf(e.features[0]);
     if (state.multiSelect) {
@@ -607,6 +611,7 @@
       const a0 = px(startLL), a1 = px(curLL || startLL);
       const lasso = lassoLL.map(px);
       stop();
+      state.drawEndedAt = performance.now();
       if (tool === 'box') {
         const x0 = Math.min(a0.x, a1.x), y0 = Math.min(a0.y, a1.y);
         const x1 = Math.max(a0.x, a1.x), y1 = Math.max(a0.y, a1.y);
@@ -2566,6 +2571,9 @@
       b.title = basic ? 'Premium plan required' : '';
     });
     $('#btn-save').classList.toggle('guest-locked', !member);
+    $('#chat-fab').classList.toggle('guest-locked', !member);
+    $('#chat-fab').title = member ? 'Ask Ressy, the AI assistant' : 'Ask Ressy, the AI assistant (free account)';
+    if (!member && state.resetChat) state.resetChat();
 
     // Signed out (or not verified) while on a members-only boundary: back to Zip Codes.
     if (!member && state.boundary !== GUEST_BOUNDARY) {
@@ -2945,13 +2953,18 @@
       });
       const data = await res.json();
       typing.remove();
+      if (res.status === 401) {
+        chatBubble('bot', 'Please sign in to keep chatting with me.');
+        openRegister('Ressy, the AI assistant, is included with a free account.');
+        return;
+      }
       const reply = data.reply || '…';
       chatState.messages.push({ role: 'assistant', content: reply });
       chatBubble('bot', reply);
       await applyChatActions(data.actions || []);
     } catch (err) {
       typing.remove();
-      chatBubble('bot', 'No pude conectar con el asistente. Intenta de nuevo.');
+      chatBubble('bot', 'I could not reach the server. Please try again.');
       console.warn('[chat]', err);
     } finally {
       chatState.busy = false;
@@ -2973,8 +2986,18 @@
       }
       if (v) setTimeout(() => $('#chat-input').focus(), 50);
     };
-    $('#chat-fab').addEventListener('click', () => open(true));
+    // Ressy is for registered members (signed in, email verified).
+    $('#chat-fab').addEventListener('click', () => {
+      if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
+      open(true);
+    });
     $('#chat-close').addEventListener('click', () => open(false));
+    // Signing out closes Ressy and forgets the conversation.
+    state.resetChat = () => {
+      open(false);
+      chatState.messages = []; chatState.started = false;
+      $('#chat-messages').textContent = ''; chatOptions([], false);
+    };
     $('#chat-form').addEventListener('submit', (e) => {
       e.preventDefault();
       chatSend($('#chat-input').value);

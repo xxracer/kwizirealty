@@ -1549,17 +1549,15 @@ async def api_chat(request: Request):
     except Exception:  # noqa: BLE001
         body = {}
     context = body.get("context") or {}
-    member = accounts.member_claims(request.headers.get("authorization"))
-    if not member:
-        context = {**context, "boundary": GUEST_BOUNDARY}
+    # Ressy is for registered members (signed in, email verified): it costs a
+    # Gemini call per message, so guests are asked to create a free account.
+    if not accounts.member_claims(request.headers.get("authorization")):
+        return JSONResponse(
+            {"detail": "register", "reply": "Please sign in to chat with Ressy.", "actions": []},
+            status_code=401,
+        )
     try:
         out = chat.reply(body.get("messages") or [], context)
-        if not member:
-            kept = [a for a in out.get("actions") or []
-                    if not (a.get("type") == "set_boundary" and a.get("boundary") != GUEST_BOUNDARY)]
-            if len(kept) != len(out.get("actions") or []):
-                out["reply"] = (out.get("reply") or "") + "\n\n(Other boundaries need a free account — create one from the Account menu.)"
-            out["actions"] = kept
         return JSONResponse(out)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse(
