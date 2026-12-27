@@ -528,7 +528,7 @@ def clean_phone(raw) -> str:
 
 
 # The Terms and Conditions / Privacy Policy version a user accepted (templates/terms.html).
-TERMS_VERSION = "2026-12-26"
+TERMS_VERSION = "2026-12-27"
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 

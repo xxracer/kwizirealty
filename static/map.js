@@ -2833,7 +2833,7 @@
   }
   window.addEventListener('resize', () => { clearTimeout(window.__prosFit); window.__prosFit = setTimeout(fitMapToSponsors, 150); });
 
-  // ── Hommie AI chat ─────────────────────────────────────────────────────────
+  // ── Ressy AI chat ──────────────────────────────────────────────────────────
   const chatState = { messages: [], busy: false, started: false };
 
   function chatBubble(role, text) {
@@ -2936,7 +2936,7 @@
     chatState.busy = true;
     $('#chat-send').disabled = true;
     $('#chat-input').value = '';
-    const typing = chatBubble('bot typing', 'Hommie is thinking…');
+    const typing = chatBubble('bot typing', 'Ressy is thinking…');
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
@@ -2966,7 +2966,7 @@
       $('#chat-fab').hidden = v;
       if (v && !chatState.started) {
         chatState.started = true;
-        const hello = 'Hi! I’m Hommie, your Houston real-estate assistant. Ask me about any area, or try a suggestion:';
+        const hello = 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any area, or try a suggestion:';
         chatState.messages.push({ role: 'assistant', content: hello });
         chatBubble('bot', hello);
         chatOptions(['Report for Katy', '4+ beds under $500k', 'Show rental prices', 'Compare Sugar Land and Cypress'], false);

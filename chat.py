@@ -1,5 +1,5 @@
 """
-chat.py — Hommie AI, the ResDogs assistant.
+chat.py — Ressy, the ResDogs AI assistant.
 
 Port of `new kwizi`'s /api/chat: Gemini with function calling. The tools map
 to the SAME UI actions the old app had (select areas, change boundary, metric,
@@ -117,7 +117,7 @@ def _system_prompt(context: dict) -> str:
     stats = ctx.get("stats") or {}
     health = ctx.get("health") or {}
     return f"""
-You are Hommie, the friendly Houston real-estate assistant of ResDogs.
+You are Ressy, the friendly Houston real-estate assistant of ResDogs.
 You answer ONLY with the internal data of this platform.
 
 ### Current UI context

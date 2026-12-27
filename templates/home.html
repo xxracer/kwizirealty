@@ -101,7 +101,7 @@
         <a class="tile" href="#forecast"><span class="ico">↗</span><h3>Forecasts</h3><p>5-year projections with a trend line, and a side-by-side comparison of areas.</p></a>
         <a class="tile" href="#investors"><span class="ico">$</span><h3>Investor tools</h3><p>Rental yield and cash flow with your own loan terms, plus a deal finder.</p></a>
         <a class="tile" href="#overview"><span class="ico">◎</span><h3>Market overview</h3><p>Mortgage rates, Houston-wide indicators and consumer sentiment, kept current.</p></a>
-        <a class="tile" href="#assistant"><span class="ico">✦</span><h3>AI assistant</h3><p>Ask Hommie in plain English and it sets up the map for you.</p></a>
+        <a class="tile" href="#assistant"><span class="ico">✦</span><h3>AI assistant</h3><p>Ask Ressy in plain English and it sets up the map for you.</p></a>
       </div>
     </div>
   </section>
@@ -204,16 +204,19 @@
     <div class="wrap split">
       <div class="copy" data-reveal>
         <span class="eyebrow">AI assistant</span>
-        <h2>Just ask Hommie.</h2>
-        <p>Describe what you're looking for in plain English. Hommie switches the metric, boundary and time period, sets your filters and selects the areas — then you read the report.</p>
+        <div class="ressy-intro">
+          <picture><source srcset="/static/ressy/ressy-avatar-512.webp?v={{ v }}" type="image/webp"/><img src="/static/ressy/ressy-avatar-128.png?v={{ v }}" alt="Ressy, the ResDogs assistant: an illustrated Airedale terrier with a house-shaped tag" width="112" height="112" loading="lazy" decoding="async"/></picture>
+          <h2>Just ask Ressy.</h2>
+        </div>
+        <p>Describe what you're looking for in plain English. Ressy switches the metric, boundary and time period, sets your filters and selects the areas — then you read the report.</p>
       </div>
-      <div class="chat" data-stagger="chat" aria-label="Example questions for Hommie">
+      <div class="chat" data-stagger="chat" aria-label="Example questions for Ressy">
         <div class="msg you">Color the map by rent per square foot</div>
-        <div class="msg bot"><span>✦</span>Done — the map now shows median rent per sq.ft. by area.</div>
+        <div class="msg bot"><img src="/static/ressy/ressy-avatar-64.png?v={{ v }}" alt="" width="26" height="26" loading="lazy"/><span class="t">Done — the map now shows median rent per sq.ft. by area.</span></div>
         <div class="msg you">Only 3+ bedroom homes under $400,000</div>
-        <div class="msg bot"><span>✦</span>Filters set: 3+ beds, sale price up to $400,000.</div>
+        <div class="msg bot"><img src="/static/ressy/ressy-avatar-64.png?v={{ v }}" alt="" width="26" height="26" loading="lazy"/><span class="t">Filters set: 3+ beds, sale price up to $400,000.</span></div>
         <div class="msg you">Compare the last year in ZIP codes</div>
-        <div class="msg bot"><span>✦</span>Switched to ZIP codes, last 12 months.</div>
+        <div class="msg bot"><img src="/static/ressy/ressy-avatar-64.png?v={{ v }}" alt="" width="26" height="26" loading="lazy"/><span class="t">Switched to ZIP codes, last 12 months.</span></div>
       </div>
     </div>
   </section>

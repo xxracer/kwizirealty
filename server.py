@@ -1541,7 +1541,7 @@ async def admin_ad_delete(request: Request):
 
 @app.post("/api/chat")
 async def api_chat(request: Request):
-    """Hommie AI — Gemini with tools over the live dataset."""
+    """Ressy (AI assistant) — Gemini with tools over the live dataset."""
     import chat
 
     try:
