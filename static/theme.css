@@ -186,6 +186,9 @@ button.acct-link { width: 100%; border: 0; cursor: pointer; font-family: inherit
 .seg-btn.guest-locked { opacity: .6; position: relative; }
 .seg-btn.guest-locked::after { content: '🔒'; font-size: .6rem; margin-left: .25rem; }
 #btn-save.guest-locked { opacity: .75; }
+/* Ressy for guests: the badge stays friendly, a small lock says "free account". */
+.chat-fab.guest-locked::after { content: '🔒'; position: absolute; right: -4px; bottom: -4px; font-size: .7rem; line-height: 1;
+  padding: 4px; border-radius: 9999px; background: var(--panel, #121620); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
 
 .plan-banner a.alt { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.55); margin-left: .35rem; }
 .plan-banner a[hidden] { display: none; }
