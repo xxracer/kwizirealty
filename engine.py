@@ -2434,9 +2434,36 @@ def forecast_comparison(metric: str, filters: dict, period: str, boundary: str,
     return result
 
 
+# Rent-to-Sale Ratio has no row-level value (its row expression is always
+# 12): over time it is (median rent x 12) / median sale price per period,
+# the same formula the map uses per area (_rent_to_sale).
+R2S_KEY = "Rent-to-Sale Ratio"
+
+
+def _r2s_value(rent, sale):
+    try:
+        rent, sale = float(rent), float(sale)
+    except (TypeError, ValueError):
+        return None
+    return (rent * 12.0) / sale if rent > 0 and sale > 0 else None
+
+
+def _r2s_count(a, b):
+    return min(int(a or 0), int(b or 0))
+
+
 def time_series(metric_key: str, filters: dict, period: str, boundary: str,
                 selected_ids: list[int] | None = None) -> list[dict]:
-    """The metric over time (for the Time Series card)."""
+    """The metric per close year (feeds build_forecast)."""
+    if metric_key == R2S_KEY:
+        rent = {r["period"]: r for r in time_series("Est. Rental Price", filters, period, boundary, selected_ids)}
+        out = []
+        for r in time_series("Close Price", filters, period, boundary, selected_ids):
+            q = rent.get(r["period"])
+            v = _r2s_value(q and q["value"], r["value"])
+            if v is not None:
+                out.append({"period": r["period"], "value": v, "count": _r2s_count(q["count"], r["count"])})
+        return out
     metric = METRIC_BY_KEY.get(metric_key)
     if not metric or metric["col"] in _DERIVED_METRICS:
         return []
@@ -2491,6 +2518,8 @@ def time_series_detail(metric_key: str, filters: dict, period: str, boundary: st
                 "message": f"{metric['label']} has no time series. Pick a price, rent or days-on-market metric."}
     grains, default = ts_grains_for(period)
     grain = grain if grain in grains else default
+    if metric_key == R2S_KEY:
+        return _r2s_time_series_detail(filters, period, boundary, selected_ids, grain)
 
     key = _cache_key("ts-detail", metric_key, filters, period, boundary, selected_ids, grain)
     hit = _cache_get(key)
@@ -2569,6 +2598,33 @@ def time_series_detail(metric_key: str, filters: dict, period: str, boundary: st
     return result
 
 
+def _r2s_time_series_detail(filters, period, boundary, selected_ids, grain) -> dict:
+    """time_series_detail for Rent-to-Sale: rent and sale series, combined."""
+    rent = time_series_detail("Est. Rental Price", filters, period, boundary, selected_ids, grain)
+    sale = time_series_detail("Close Price", filters, period, boundary, selected_ids, grain)
+    if rent.get("status") != "ok" or sale.get("status") != "ok":
+        msg = "Rent-to-Sale needs both closed sales and leases in the selected Time Period."
+        return {"status": "nodata", "grain": sale.get("grain") or rent.get("grain"),
+                "grains": sale.get("grains") or rent.get("grains"), "message": msg}
+    by_period = {p["period"]: p for p in rent["series"]}
+    series = []
+    for sp in sale["series"]:
+        rp = by_period.get(sp["period"])
+        if not rp:
+            continue
+        pt = {"period": sp["period"], "value": _r2s_value(rp["value"], sp["value"]),
+              "count": _r2s_count(rp["count"], sp["count"]),
+              "partial": bool(sp["partial"] or rp["partial"])}
+        if sale.get("compare"):
+            pt["city"] = _r2s_value(rp.get("city"), sp.get("city"))
+            pt["cityCount"] = _r2s_count(rp.get("cityCount"), sp.get("cityCount"))
+        series.append(pt)
+    if not any(p["value"] is not None for p in series):
+        return {"status": "nodata", "grain": sale["grain"], "grains": sale["grains"],
+                "message": "Rent-to-Sale needs both closed sales and leases in the selected Time Period."}
+    return {**sale, "metric": R2S_KEY, "series": series, "countLabel": "sales & leases"}
+
+
 def monthly_by_year(metric_key: str, filters: dict, boundary: str,
                     selected_ids: list[int] | None = None) -> list[dict]:
     """Monthly counts + medians across ALL uploaded years (Month-to-Month
@@ -2577,6 +2633,16 @@ def monthly_by_year(metric_key: str, filters: dict, boundary: str,
     Deliberately ignores the selected period: the card compares every month
     of every year, exactly like the original app's bar chart.
     """
+    if metric_key == R2S_KEY:
+        rent = {(r["year"], r["month"]): r for r in monthly_by_year("Est. Rental Price", filters, boundary, selected_ids)}
+        out = []
+        for r in monthly_by_year("Close Price", filters, boundary, selected_ids):
+            q = rent.get((r["year"], r["month"]))
+            if q:
+                out.append({"year": r["year"], "month": r["month"],
+                            "count": _r2s_count(q["count"], r["count"]),
+                            "value": _r2s_value(q["value"], r["value"])})
+        return out
     metric = METRIC_BY_KEY.get(metric_key)
     if not metric or metric["col"] in _DERIVED_METRICS:
         return []
