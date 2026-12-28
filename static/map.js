@@ -2250,16 +2250,33 @@
   }
 
   function initSearch() {
-    let timer = null;
-    const run = async () => {
+    let timer = null, seq = 0;
+    // Typing searches area names; Go / Enter also looks up a street address
+    // (geocode=1), so a half-typed address is not sent on every keystroke.
+    const looksLikeAddress = (t) => /\d/.test(t) && /[A-Za-z]{2,}/.test(t) && t.length >= 6;
+    const run = async (lookup) => {
       const term = $('#search-input').value.trim();
       const host = $('#search-results');
+      const my = ++seq;
       if (!term) { host.innerHTML = ''; return; }
-      const data = await api('/api/search', new URLSearchParams({ q: term, boundary: state.boundary }));
-      host.innerHTML = (data.results || []).slice(0, 12).map((r) =>
-        `<button class="reset-btn" style="justify-content:flex-start" data-pid="${Number(r.poly_id)}">${escapeHtml(r.label)}</button>`
-      ).join('') || '<div class="empty-state">No areas match.</div>';
-      $$('#search-results [data-pid]').forEach((b) => b.addEventListener('click', () => {
+      const params = new URLSearchParams({ q: term, boundary: state.boundary });
+      if (lookup && looksLikeAddress(term)) {
+        params.set('geocode', '1');
+        host.innerHTML = '<div class="empty-state">Looking up the address…</div>';
+      }
+      let data;
+      try { data = await api('/api/search', params); } catch (err) { data = { results: [], message: 'Search failed. Please try again.' }; }
+      if (my !== seq) return;            // a newer search is on its way
+      const rows = (data.results || []).slice(0, 12).map((r) =>
+        `<button class="reset-btn search-hit" style="justify-content:flex-start" data-pid="${Number(r.poly_id)}">` +
+        `<span>${escapeHtml(r.label)}</span>${r.address ? `<small>📍 ${escapeHtml(r.address)}</small>` : ''}</button>`
+      ).join('');
+      const empty = data.message ? escapeHtml(data.message)
+        : (!lookup && looksLikeAddress(term)) ? 'No area names match. Press <b>Go</b> to look up this address.'
+        : lookup && looksLikeAddress(term) ? 'Address not found. Check the street and number.'
+        : 'No areas match.';
+      host.innerHTML = rows || `<div class="empty-state">${empty}</div>`;
+      host.querySelectorAll('[data-pid]').forEach((b) => b.addEventListener('click', () => {
         const idx = Number(b.dataset.pid);
         if (state.features[idx]) {
           state.selected.clear(); state.selected.add(idx);
@@ -2267,11 +2284,12 @@
           if (c) state.map.flyTo({ center: c, zoom: 13 });
           syncSelection();
         }
-        $('#search-results').innerHTML = '';
+        host.innerHTML = '';
       }));
     };
-    $('#search-input').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 250); });
-    $('#search-go').addEventListener('click', run);
+    $('#search-input').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => run(false), 250); });
+    $('#search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run(true); } });
+    $('#search-go').addEventListener('click', () => { clearTimeout(timer); run(true); });
   }
 
   /** Show the applied Property Type choice (after a reset, a saved session or the assistant). */

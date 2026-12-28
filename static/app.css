@@ -979,3 +979,7 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .mo-mood-txt { font-size: 10.5px; line-height: 1.45; color: var(--fg-muted); }
 @media (max-width: 640px) { .mo-rate + .mo-rate { border-left: none; padding-left: 0; border-top: 1px solid rgb(var(--ink) / .08); padding-top: .6rem; }
   .mo-rates, .mo-mood { grid-template-columns: 1fr; } .mo-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Sidebar search: an address hit shows the matched address under the area. */
+.search-hit { flex-direction: column; align-items: flex-start; gap: .1rem; text-align: left; }
+.search-hit small { color: var(--fg-muted); font-size: 10.5px; font-weight: 400; }
