@@ -220,7 +220,12 @@ def _filter_sql(f: dict) -> tuple[str, list]:
         if cond:
             parts.append(f"({col} IS NULL OR ({cond}))")
 
-    _between("close_price", "saleMin", "saleMax")
+    # The Sale Price range binds SALES only: on a lease row close_price is the
+    # monthly rent, so "Sale Price >= $300,000" used to drop every lease (and
+    # empty the rental metrics). Mirrors the rent rule below.
+    sale_cond = _narrowed("close_price", "saleMin", "saleMax")
+    if sale_cond:
+        parts.append(f"(listing_type IS NOT DISTINCT FROM 'rent' OR close_price IS NULL OR ({sale_cond}))")
     _between("sqft", "sqftMin", "sqftMax")
     _between("year_built", "yearMin", "yearMax")
     _between("br", "bedsMin", "bedsMax")
@@ -246,7 +251,9 @@ def _filter_sql(f: dict) -> tuple[str, list]:
     ppsf_expr = "coalesce(nullif(price_per_sqft, 0), CASE WHEN sqft > 0 THEN close_price::numeric / sqft END)"
     ppsf_cond = _narrowed(ppsf_expr, "pricePerSqftMin", "pricePerSqftMax")
     if ppsf_cond:
-        parts.append(f"({ppsf_expr} IS NULL OR ({ppsf_cond}))")
+        # A sale-price scale ($0–$5,000/sq.ft.): rents are about $1/sq.ft., so
+        # the range binds sales only, like Sale Price.
+        parts.append(f"(listing_type IS NOT DISTINCT FROM 'rent' OR {ppsf_expr} IS NULL OR ({ppsf_cond}))")
 
     # The rent range binds REAL rents only (owner rule: a sale row has no rent).
     rent_cond = _narrowed("close_price", "rentMin", "rentMax")
