@@ -2664,9 +2664,19 @@ def build_forecast(series: list[dict]) -> dict | None:
     }
 
 
+YB_FIRST_DECADE = 1920      # older homes share one "Before 1920" bucket
+YB_OLDEST = 1800            # earlier years are typos (2, 220, 1670 ...)
+
+
 def year_built_histogram(filters: dict, period: str, boundary: str,
                          selected_ids: list[int] | None = None) -> list[dict]:
-    """Year-built buckets (Before 1970 / 1970–1989 / 1990–2009 / 2010+)."""
+    """Year built by decade: "Before 1920", "1920–1929", ... "2020–2029".
+
+    Years outside 1800 .. next year are data-entry typos (5550, 20182020)
+    and are left out instead of landing in the first or last bucket."""
+    import datetime as _dt
+
+    last_ok = _dt.date.today().year + 1          # new construction can be listed for next year
     where, _ = _filter_sql(filters)
     where += " AND coalesce(listing_type, 'sale') NOT IN ('rent', 'tax')"
     per = _period_sql(period)
@@ -2675,18 +2685,22 @@ def year_built_histogram(filters: dict, period: str, boundary: str,
     col = _group_col(boundary)
     where += _selection_sql(col, selected_ids)
     sql = (
-        "SELECT "
-        "count(*) FILTER (WHERE year_built < 1970)::int AS b1, "
-        "count(*) FILTER (WHERE year_built >= 1970 AND year_built < 1990)::int AS b2, "
-        "count(*) FILTER (WHERE year_built >= 1990 AND year_built < 2010)::int AS b3, "
-        "count(*) FILTER (WHERE year_built >= 2010)::int AS b4 "
-        f"FROM {SOURCE} WHERE {where} AND year_built IS NOT NULL"
+        f"SELECT CASE WHEN year_built < {YB_FIRST_DECADE} THEN 0 "
+        f"ELSE (year_built // 10) * 10 END AS decade, count(*)::int AS n "
+        f"FROM {SOURCE} WHERE {where} AND year_built BETWEEN {YB_OLDEST} AND {last_ok} "
+        "GROUP BY 1 ORDER BY 1"
     )
-    rows = fd.sql_rows(sql)
-    r = rows[0] if rows else {}
-    labels = ["Before 1970", "1970–1989", "1990–2009", "2010+"]
-    keys = ["b1", "b2", "b3", "b4"]
-    return [{"bucket": labels[i], "count": int(r.get(keys[i]) or 0)} for i in range(4)]
+    counts = {int(r.get("decade") or 0): int(r.get("n") or 0) for r in fd.sql_rows(sql)}
+    out = []
+    if counts.get(0):
+        out.append({"bucket": f"Before {YB_FIRST_DECADE}", "from": None, "to": YB_FIRST_DECADE - 1,
+                    "count": counts[0]})
+    decades = [d for d in counts if d]
+    if decades:
+        # every decade between the oldest and the newest, so gaps show as 0
+        for d in range(min(decades), max(decades) + 1, 10):
+            out.append({"bucket": f"{d}\u2013{d + 9}", "from": d, "to": d + 9, "count": counts.get(d, 0)})
+    return out
 
 
 def distinct_values(column: str, limit: int = 200) -> list[str]:

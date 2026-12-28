@@ -1609,63 +1609,45 @@
     if (state.reportOpen) renderReport();
   }
 
-  /** Year Built — a pie chart. The slice under the pointer (or its legend
-   *  row) slides out a little and its numbers show above the legend. */
-  const YB_COLORS = ['#2c7be5', '#00d4ff', '#7c3aed', '#f59e0b', '#10b981'];
-
+  /** Year Built — homes per decade of construction ("1970–1979", ...),
+   *  one bar per decade, oldest at the top. Hover a row for its numbers. */
   function renderYearBuilt(buckets) {
     const host = $('#year-built');
-    const total = buckets.reduce((a, b) => a + b.count, 0);
+    const rows = (buckets || []).filter((b) => b && b.bucket);
+    const total = rows.reduce((a, b) => a + b.count, 0);
     if (!total) { host.innerHTML = '<div class="empty-state">No year-built data for this selection.</div>'; return; }
-    const cx = 110, cy = 110, r = 92, pop = 9;
-    let start = -Math.PI / 2;                       // first slice starts at 12 o'clock
-    const slices = [];
-    buckets.forEach((b, i) => {
-      if (!b.count) return;
-      const angle = (b.count / total) * Math.PI * 2;
-      const end = start + angle, mid = start + angle / 2;
-      const pt = (a) => `${(cx + r * Math.cos(a)).toFixed(2)},${(cy + r * Math.sin(a)).toFixed(2)}`;
-      const d = angle >= Math.PI * 2 - 1e-6
-        ? `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`   // one bucket = full circle
-        : `M${cx},${cy}L${pt(start)}A${r},${r} 0 ${angle > Math.PI ? 1 : 0},1 ${pt(end)}Z`;
-      const pct = (100 * b.count) / total;
-      slices.push({ i, b, d, pct, dx: (pop * Math.cos(mid)).toFixed(2), dy: (pop * Math.sin(mid)).toFixed(2),
-        lx: cx + r * 0.62 * Math.cos(mid), ly: cy + r * 0.62 * Math.sin(mid) });
-      start = end;
-    });
-    const tip = (s) => `${s.b.bucket}: ${s.b.count.toLocaleString()} properties (${s.pct.toFixed(1)}%)`;
+    const max = Math.max(...rows.map((b) => b.count), 1);
+    const top = rows.reduce((a, b) => (b.count > a.count ? b : a), rows[0]);
+    const tip = (b) => `${b.bucket}: ${b.count.toLocaleString()} properties (${((100 * b.count) / total).toFixed(1)}%)`;
     host.innerHTML = `
-      <div class="yb-wrap" data-total="${total}">
-        <svg class="yb-pie" viewBox="0 0 220 220" role="img" aria-label="Year built distribution">
-          ${slices.map((s) => `<g class="yb-slice" data-i="${s.i}" style="--dx:${s.dx}px;--dy:${s.dy}px">
-            <path d="${s.d}" fill="${YB_COLORS[s.i] || YB_COLORS[0]}" stroke="#0b1220" stroke-width="2"/>
-            ${s.pct >= 6 ? `<text x="${s.lx.toFixed(1)}" y="${(s.ly + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${Math.round(s.pct)}%</text>` : ''}
-            <title>${tip(s)}</title></g>`).join('')}
-        </svg>
-        <div class="yb-side">
-          <div class="yb-readout" data-default="${total.toLocaleString()} properties with a year built">${total.toLocaleString()} properties with a year built</div>
-          ${slices.map((s) => `<div class="yb-row" data-i="${s.i}" data-tip="${tip(s)}">
-            <span class="yb-sw" style="background:${YB_COLORS[s.i] || YB_COLORS[0]}"></span>
-            <span class="yb-name">${s.b.bucket}</span>
-            <span class="yb-n">${s.b.count.toLocaleString()}</span>
-            <span class="yb-p">${s.pct.toFixed(1)}%</span></div>`).join('')}
+      <div class="yb-wrap yb-decades" data-total="${total}">
+        <div class="yb-readout" data-default="${total.toLocaleString()} properties with a year built · most built ${escapeHtml(top.bucket)}">${total.toLocaleString()} properties with a year built · most built ${escapeHtml(top.bucket)}</div>
+        <div class="yb-bars" role="list" aria-label="Homes by decade built">
+          ${rows.map((b, i) => {
+            const pct = (100 * b.count) / total;
+            return `<div class="yb-row" role="listitem" data-i="${i}" data-tip="${tip(b)}">
+              <span class="yb-name">${escapeHtml(b.bucket)}</span>
+              <span class="yb-track"><span class="yb-bar${b === top ? ' top' : ''}" style="width:${b.count ? Math.max(1.5, (100 * b.count) / max).toFixed(1) : 0}%"></span></span>
+              <span class="yb-n">${b.count.toLocaleString()}</span>
+              <span class="yb-p">${pct.toFixed(1)}%</span></div>`;
+          }).join('')}
         </div>
       </div>`;
     wireYearBuilt(host);
   }
 
-  /** Hover a slice or a legend row: pop the slice, highlight the row, show its numbers. */
+  /** Hover a decade: highlight its row and show its numbers above the bars. */
   function wireYearBuilt(root) {
     const wrap = root.querySelector('.yb-wrap');
     if (!wrap) return;
     const readout = wrap.querySelector('.yb-readout');
     const set = (i) => {
-      wrap.querySelectorAll('.yb-slice, .yb-row').forEach((el) => el.classList.toggle('active', el.dataset.i === i));
+      wrap.querySelectorAll('.yb-row').forEach((el) => el.classList.toggle('active', el.dataset.i === i));
       const row = i == null ? null : wrap.querySelector(`.yb-row[data-i="${i}"]`);
       readout.textContent = row ? row.dataset.tip : readout.dataset.default;
       readout.classList.toggle('on', !!row);
     };
-    wrap.querySelectorAll('.yb-slice, .yb-row').forEach((el) => {
+    wrap.querySelectorAll('.yb-row').forEach((el) => {
       el.addEventListener('mouseenter', () => set(el.dataset.i));
       el.addEventListener('mouseleave', () => set(null));
     });
