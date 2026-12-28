@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 import engine
+import geo
 from metrics import DEFAULT_FILTERS, MAX_REPORT_AREAS, RATING_OPTIONS
 import firebase_data as fd
 from metrics import BOUNDARY_BY_KEY, METRIC_BY_KEY
@@ -27,11 +28,30 @@ PERIOD_KEYS = ["r5y", "r3y", "r1y", "all", "30d", "90d", "6m", "ytd", "1y", "2y"
 
 TOOLS = [
     {
+        "name": "find_area_by_address",
+        "description": (
+            "Which subdivision / ZIP code / school zone a street address is in, from the address's map "
+            "location. ALWAYS use this (or the address field of select_map_areas / get_area_stats) for an "
+            "address; never name the area from memory."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "address": {"type": "string", "description": "Street address, e.g. '2306 Millerton Ln, Katy 77450'."},
+                "boundary": {"type": "string", "enum": BOUNDARY_KEYS,
+                             "description": "Boundary to look in (default: the map's current boundary)."},
+            },
+            "required": ["address"],
+        },
+    },
+    {
         "name": "select_map_areas",
         "description": "Select areas on the map and optionally generate the report.",
         "parameters": {
             "type": "object",
             "properties": {
+                "address": {"type": "string", "description": (
+                    "A street address instead of area names: the area that contains it on the map is used.")},
                 "areas": {"type": "array", "items": {"type": "string"},
                           "description": "Area names as the user said them (e.g. ['Katy', 'Sugar Land'])."},
                 "generate_report": {"type": "boolean",
@@ -144,7 +164,9 @@ TOOLS = [
         "description": "Look up live statistics for one or more areas in the current metric and period.",
         "parameters": {
             "type": "object",
-            "properties": {"areas": {"type": "array", "items": {"type": "string"}}},
+            "properties": {"areas": {"type": "array", "items": {"type": "string"}},
+                           "address": {"type": "string", "description": (
+                               "A street address instead of area names: the area that contains it is used.")}},
             "required": ["areas"],
         },
     },
@@ -229,6 +251,13 @@ You answer ONLY with the internal data of this platform.
    set_color_scale (min/max, hide_outside=true, min_properties if asked), then
    report_matching_areas. If it answers too many areas, give the number and the limit and
    ask the user to narrow it down; never claim a report was generated when it was refused.
+4e. A street address: NEVER name its subdivision / ZIP / school from memory. Pass it as
+   `address` to select_map_areas or get_area_stats (after set_map_boundary if they want a
+   different boundary), or call find_area_by_address. Say the area was found from the
+   address's location on the map; if located_by says approximate, say so; if the lookup
+   fails, say so and ask for the area name.
+4f. When a figure rests on few properties (confidence Lowest or Low), say so, e.g. "only 2
+   sales in the last 90 days (Lowest confidence)", and suggest a longer period.
 5. When the user asks to highlight/find areas or asks for a report, call
    select_map_areas with generate_report=true if they asked for a report.
 6. Keep answers short (2-4 sentences) and concrete.
@@ -302,12 +331,17 @@ def _area_rows(boundary: str, metric: str, filters: dict, period: str,
                poly_ids: list[int]) -> list[dict]:
     values = engine.aggregate_by_poly(metric, boundary, filters, period)
     labels = engine.poly_index(boundary)["labels"]
-    return [
-        {"poly_id": pid, "label": labels[pid],
-         "value": (values.get(pid) or {}).get("value"),
-         "count": (values.get(pid) or {}).get("count", 0)}
-        for pid in poly_ids
-    ]
+    rows = []
+    for pid in poly_ids:
+        n = int((values.get(pid) or {}).get("count", 0) or 0)
+        rows.append({"poly_id": pid, "label": labels[pid], "value": (values.get(pid) or {}).get("value"),
+                     "count": n, "confidence": _confidence(n)})
+    return rows
+
+
+def _confidence(n: int) -> str:
+    """The map's Confidence level for a sample size (see CONF_LEVELS in map.js)."""
+    return "Lowest" if n <= 5 else "Low" if n <= 14 else "Higher" if n <= 49 else "Highest"
 
 
 # Numeric filters: key -> (lowest, highest) allowed, from the sidebar's bounds.
@@ -415,6 +449,37 @@ def _scale_tool(args: dict, context: dict) -> tuple[dict, dict | None]:
             "dataRange": [scale.get("dataMin"), scale.get("dataMax")]}, action
 
 
+def _address_area(address, boundary: str, also: bool = False) -> dict:
+    """The area of `boundary` that contains a street address (never a guess)."""
+    address = str(address or "").strip()
+    if not geo.looks_like_address(address):
+        return {"ok": False, "error": "not a street address (needs a house number and a street)"}
+    hit = geo.geocode(address)
+    if not hit:
+        return {"ok": False, "error": "address not found by the geocoder; ask the user to check it"}
+    lat, lng, matched = hit
+    area = geo.area_at(boundary, lat, lng)
+    if not area:
+        return {"ok": False, "address": matched,
+                "error": f"the address is outside the mapped {BOUNDARY_BY_KEY[boundary]['name']}"}
+    out = {"ok": True, "address": matched, "boundary": boundary, "poly_id": area["poly_id"], "area": area["label"],
+           "located_by": "inside the polygon on the map" if area["inside"]
+           else f"not inside any polygon; nearest one, {area['distanceM']} m away (say it is approximate)"}
+    if also:
+        others = {}
+        for b in ("subdivisions", "zipcodes", "highschools", "middle", "elementary"):
+            if b == boundary:
+                continue
+            try:
+                a = geo.area_at(b, lat, lng, max_km=0.5)
+                if a and a["inside"]:
+                    others[BOUNDARY_BY_KEY[b]["name"]] = a["label"]
+            except Exception:  # noqa: BLE001
+                pass
+        out["also_in"] = others
+    return out
+
+
 def _matching_count(context: dict) -> int:
     """How many areas the map would show for this context (value, range, confidence)."""
     ctx = context or {}
@@ -458,6 +523,23 @@ def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
     filters = context.get("filters") or {}
     if not isinstance(filters, dict):
         filters = {}
+
+    if name == "find_area_by_address":
+        b = args.get("boundary") if args.get("boundary") in BOUNDARY_BY_KEY else boundary
+        return _address_area(args.get("address"), b, also=True), None
+
+    if args.get("address") and name in ("select_map_areas", "get_area_stats"):
+        found = _address_area(args.get("address"), boundary)
+        if not found.get("ok"):
+            return found, None
+        matched = [found["poly_id"]]
+        stats = engine.area_stats(filters, period, matched, boundary)
+        per = _area_rows(boundary, metric, filters, period, matched)
+        result = {"address": found["address"], "area": found["area"], "located_by": found["located_by"],
+                  "matched": [a["label"] for a in per], "stats": stats, "areas": per}
+        if name == "get_area_stats":
+            return result, None
+        return result, {"type": "select_areas", "poly_ids": matched, "report": bool(args.get("generate_report"))}
 
     if name == "select_map_areas":
         matched = _match_areas(boundary, args.get("areas") or [])
