@@ -9,10 +9,12 @@ The model is called through the REST API so no extra SDK is needed.
 """
 
 import json
+import re
 import urllib.error
 import urllib.request
 
 import engine
+from metrics import DEFAULT_FILTERS, RATING_OPTIONS
 import firebase_data as fd
 from metrics import BOUNDARY_BY_KEY, METRIC_BY_KEY
 
@@ -67,10 +69,14 @@ TOOLS = [
     },
     {
         "name": "set_map_filters",
-        "description": "Apply property filters to the map (budget, beds, baths, sqft, year, pool).",
+        "description": (
+            "Apply property filters to the map and report. Only send the filters the user asked for; "
+            "the others keep their current value. reset=true clears every filter first."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
+                "reset": {"type": "boolean", "description": "Clear all filters (back to the defaults) before applying the rest."},
                 "filters": {
                     "type": "object",
                     "properties": {
@@ -79,12 +85,45 @@ TOOLS = [
                         "bedsMin": {"type": "number"}, "bedsMax": {"type": "number"},
                         "bathsMin": {"type": "number"}, "bathsMax": {"type": "number"},
                         "sqftMin": {"type": "number"}, "sqftMax": {"type": "number"},
+                        "pricePerSqftMin": {"type": "number", "description": "Sale price per sq.ft., dollars."},
+                        "pricePerSqftMax": {"type": "number"},
+                        "lotSizeMin": {"type": "number", "description": "Lot size in square feet (1 acre = 43,560)."},
+                        "lotSizeMax": {"type": "number"},
                         "yearMin": {"type": "number"}, "yearMax": {"type": "number"},
+                        "domMin": {"type": "number", "description": "Days on market."}, "domMax": {"type": "number"},
+                        "l2sMin": {"type": "number", "description": "Sold vs list price, % (100 = at asking)."},
+                        "l2sMax": {"type": "number"},
                         "pool": {"type": "string", "enum": ["any", "yes", "no"]},
+                        "propertyType": {"type": "string", "enum": ["single-family", "all", "other"],
+                                         "description": "single-family homes (default), all types, or other types (townhouses, condos, multi-family...)."},
+                        "cities": {"type": "array", "items": {"type": "string"}},
+                        "schoolDistricts": {"type": "array", "items": {"type": "string"}, "description": "e.g. ['Katy ISD']"},
+                        "elementary": {"type": "array", "items": {"type": "string"}},
+                        "middle": {"type": "array", "items": {"type": "string"}},
+                        "highschools": {"type": "array", "items": {"type": "string"}},
+                        "elementaryRating": {"type": "array", "items": {"type": "string", "enum": RATING_OPTIONS}},
+                        "middleRating": {"type": "array", "items": {"type": "string", "enum": RATING_OPTIONS}},
+                        "highRating": {"type": "array", "items": {"type": "string", "enum": RATING_OPTIONS}},
                     },
                 },
             },
-            "required": ["filters"],
+        },
+    },
+    {
+        "name": "set_color_scale",
+        "description": (
+            "Control the map's color bar (Scale Range): a custom Min/Max in the units of the current metric, "
+            "back to automatic, reverse the colors, or hide (filter out) areas outside the range."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "auto": {"type": "boolean", "description": "true = automatic range from the data (drops a custom Min/Max)."},
+                "min": {"type": "number", "description": "Lower end of the range, in the metric's units."},
+                "max": {"type": "number", "description": "Upper end of the range, in the metric's units."},
+                "reverse": {"type": "boolean", "description": "Reverse the color order."},
+                "hide_outside": {"type": "boolean", "description": "Hide and make unselectable the areas outside Min-Max."},
+            },
         },
     },
     {
@@ -112,6 +151,29 @@ TOOLS = [
 ]
 
 
+def _scale_text(sc: dict) -> str:
+    if not sc:
+        return "n/a"
+    rng = "automatic" if sc.get("auto") else f"custom {sc.get('min')} to {sc.get('max')}"
+    extra = [x for x, on in (("reversed", sc.get("reverse")), ("hiding areas outside", sc.get("hideOutside"))) if on]
+    return f"{rng} (data range {sc.get('dataMin')} to {sc.get('dataMax')})" + (f", {', '.join(extra)}" if extra else "")
+
+
+def _filters_text(f: dict) -> str:
+    out = []
+    for key, (lo, hi) in _NUM_FILTERS.items():
+        if key.endswith("Min"):
+            base = key[:-3]
+            a, b = f.get(key, lo), f.get(base + "Max", hi)
+            if (a is not None and a > lo) or (b is not None and b < hi):
+                out.append(f"{base} {a}-{b}")
+    for key in ("propertyTypes", "pool", *_LIST_FILTERS, "elementaryRating", "middleRating", "highRating"):
+        v = f.get(key)
+        if v and v != DEFAULT_FILTERS.get(key):
+            out.append(f"{key}={v}")
+    return ", ".join(out) or "none (defaults)"
+
+
 def _system_prompt(context: dict) -> str:
     ctx = context or {}
     stats = ctx.get("stats") or {}
@@ -129,14 +191,23 @@ You answer ONLY with the internal data of this platform.
 - Average sale price: {stats.get('avgSale') or 'n/a'}
 - Median rent: {stats.get('medianRent') or 'n/a'}
 - Market health: {health.get('label') or 'n/a'} ({health.get('score') or 'n/a'})
+- Color bar: {_scale_text(ctx.get('scale') or {})}
+- Active filters: {_filters_text(ctx.get('filters') or {})}
 
 ### Rules
 1. Use ONLY the data above and the tool results. Never invent numbers.
 2. If the data is not available, say so plainly.
 3. Reply in the same language the user writes in (Spanish or English).
-4. When the user asks to see/filter properties (beds, baths, price, sqft, year, pool),
-   call set_map_filters. A bare price like "under 500" means $500,000 for sales;
-   rents are monthly (no x1000).
+4. When the user asks to see/filter properties, call set_map_filters with only the filters
+   they named: price, rent, beds, baths, sqft, price per sqft, lot size (sq ft; 1 acre =
+   43,560), year built, days on market, sold-vs-list %, pool, property type (single-family,
+   all, other = townhouses/condos/multi-family), cities, school districts, schools and
+   school ratings. A bare price like "under 500" means $500,000 for sales; rents are monthly
+   (no x1000). "Clear the filters" = reset=true. If a name is reported not_found, say so.
+4b. When the user asks to color only a range, change the scale, reverse the colors or hide
+   areas outside a range, call set_color_scale. Min/Max are in the current metric's units
+   (dollars, days, %, or a ratio like 0.06); "back to normal/automatic" = auto=true.
+   If they also change the metric, call set_map_metric first.
 5. When the user asks to highlight/find areas or asks for a report, call
    select_map_areas with generate_report=true if they asked for a report.
 6. Keep answers short (2-4 sentences) and concrete.
@@ -218,6 +289,108 @@ def _area_rows(boundary: str, metric: str, filters: dict, period: str,
     ]
 
 
+# Numeric filters: key -> (lowest, highest) allowed, from the sidebar's bounds.
+_NUM_FILTERS = {k: (DEFAULT_FILTERS[k.replace("Max", "Min")], DEFAULT_FILTERS[k.replace("Min", "Max")])
+                for k in DEFAULT_FILTERS if k.endswith(("Min", "Max")) and isinstance(DEFAULT_FILTERS[k], (int, float))}
+# List filters: filter key -> column of the distinct values the sidebar offers.
+_LIST_FILTERS = {"cities": "city", "schoolDistricts": "school_district", "elementary": "elementary",
+                 "middle": "middle", "highschools": "highschools"}
+_NAME_NOISE = re.compile(
+    r"\b(INDEPENDENT SCHOOL DISTRICT|ISD|SCHOOL DISTRICT|SCHOOL|ELEMENTARY|ELEM|"
+    r"JUNIOR HIGH|MIDDLE|HIGH|INTERMEDIATE|ACADEMY)\b")
+
+
+# Common short names of Houston-area districts -> the name in the data.
+_ALIASES = {
+    "CY FAIR": "CYPRESS FAIRBANKS", "CYFAIR": "CYPRESS FAIRBANKS", "CFISD": "CYPRESS FAIRBANKS",
+    "HISD": "HOUSTON", "FBISD": "FORT BEND", "KISD": "KATY", "SBISD": "SPRING BRANCH",
+    "LAMAR CISD": "LAMAR CONSOLIDATED", "CCISD": "CLEAR CREEK", "PISD": "PEARLAND",
+}
+
+
+def _norm_name(v: str) -> str:
+    v = str(v or "").upper()
+    v = re.sub(r"^\s*\d+\s*-\s*", "", v)                          # "30 - Katy" -> "KATY"
+    v = re.sub(r"\(.*?\)", " ", v)                                  # "(HOUSTON)"
+    v = " ".join(re.sub(r"[^A-Z0-9 ]", " ", v).split())
+    for short, full in _ALIASES.items():
+        if v == short or v.startswith(short + " "):
+            v = full + v[len(short):]
+            break
+    return " ".join(_NAME_NOISE.sub(" ", v).split())
+
+
+def _match_values(column: str, names: list) -> tuple[list[str], list[str]]:
+    """The sidebar's exact values for the names the user said, and the names not found."""
+    values = engine.distinct_values(column, limit=3000)
+    norm = [(v, _norm_name(v)) for v in values]
+    found, missing = [], []
+    for name in names or []:
+        t = _norm_name(name)
+        if not t:
+            continue
+        exact = [v for v, n in norm if n == t]
+        hits = exact or [v for v, n in norm if t in n.split() or (len(t) >= 4 and t in n)]
+        if hits:
+            for v in hits[:6]:
+                if v not in found:
+                    found.append(v)
+        else:
+            missing.append(str(name))
+    return found, missing
+
+
+def _filters_tool(args: dict) -> tuple[dict, dict | None]:
+    patch = args.get("filters") or {}
+    clean: dict = {}
+    for key, (lo, hi) in _NUM_FILTERS.items():
+        v = patch.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            clean[key] = max(lo, min(hi, v))
+    if patch.get("pool") in ("any", "yes", "no"):
+        clean["pool"] = patch["pool"]
+    if patch.get("propertyType") in ("single-family", "all", "other"):
+        clean["propertyTypes"] = [patch["propertyType"]]
+    not_found = {}
+    for key, column in _LIST_FILTERS.items():
+        if isinstance(patch.get(key), list):
+            found, missing = _match_values(column, patch[key])
+            clean[key] = found
+            if missing:
+                not_found[key] = missing
+    for key in ("elementaryRating", "middleRating", "highRating"):
+        if isinstance(patch.get(key), list):
+            clean[key] = [g for g in patch[key] if g in RATING_OPTIONS]
+    reset = bool(args.get("reset"))
+    result = {"ok": True, "reset": reset, "applied": clean}
+    if not_found:
+        result["not_found"] = not_found
+    if not clean and not reset:
+        return {"ok": False, "error": "no valid filter given", **({"not_found": not_found} if not_found else {})}, None
+    return result, {"type": "set_filters", "filters": clean, "reset": reset}
+
+
+def _scale_tool(args: dict, context: dict) -> tuple[dict, dict | None]:
+    action: dict = {"type": "set_scale"}
+    if args.get("auto") is True:
+        action["auto"] = True
+    lo, hi = args.get("min"), args.get("max")
+    if isinstance(lo, (int, float)) and not isinstance(lo, bool):
+        action["min"] = float(lo)
+    if isinstance(hi, (int, float)) and not isinstance(hi, bool):
+        action["max"] = float(hi)
+    if "min" in action and "max" in action and action["min"] > action["max"]:
+        action["min"], action["max"] = action["max"], action["min"]
+    for key, out in (("reverse", "reverse"), ("hide_outside", "hide")):
+        if isinstance(args.get(key), bool):
+            action[out] = args[key]
+    if len(action) == 1:
+        return {"ok": False, "error": "nothing to change"}, None
+    scale = (context or {}).get("scale") or {}
+    return {"ok": True, "applied": {k: v for k, v in action.items() if k != "type"},
+            "dataRange": [scale.get("dataMin"), scale.get("dataMax")]}, action
+
+
 def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
     # The context comes from the browser: keep only known keys.
     boundary = context.get("boundary")
@@ -257,15 +430,10 @@ def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
         return {"ok": False, "error": "unknown period"}, None
 
     if name == "set_map_filters":
-        patch = args.get("filters") or {}
-        clean = {}
-        for key in ("saleMin", "saleMax", "rentMin", "rentMax", "bedsMin", "bedsMax",
-                    "bathsMin", "bathsMax", "sqftMin", "sqftMax", "yearMin", "yearMax"):
-            if key in patch and isinstance(patch[key], (int, float)):
-                clean[key] = patch[key]
-        if patch.get("pool") in ("any", "yes", "no"):
-            clean["pool"] = patch["pool"]
-        return {"ok": True, "applied": clean}, {"type": "set_filters", "filters": clean}
+        return _filters_tool(args)
+
+    if name == "set_color_scale":
+        return _scale_tool(args, context)
 
     if name == "get_area_stats":
         matched = _match_areas(boundary, args.get("areas") or [])
