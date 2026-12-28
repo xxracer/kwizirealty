@@ -3376,7 +3376,7 @@
 
   // ── guided tour (mirrors new kwizi's TourModal) ───────────────────────────
   const TOUR_STEPS = [
-    { title: 'Welcome to Kwizi Market Explorer', icon: '🧭', placement: 'center', text: 'Explore the Houston real-estate market with interactive maps, local insights and detailed area reports.' },
+    { title: 'Welcome to RESDOGS', icon: '🧭', placement: 'center', text: 'Explore the Houston real-estate market with interactive maps, local insights and detailed area reports.' },
     { sel: '.header', title: 'Top bar', icon: '🗺️', placement: 'bottom', text: 'Start this guided tour, save your session or manage your account from here.' },
     { sel: '.summary', title: 'Live summary', icon: '📋', placement: 'bottom', text: 'See the active boundary, metric, time period, school filters and counts at a glance.' },
     { sel: '[data-section="boundary"]', title: 'Pick a boundary', icon: '📐', placement: 'right', text: 'Switch between Subdivisions, ZIP codes, school districts and more. The map repaints immediately.' },
@@ -3386,17 +3386,41 @@
     { sel: '[data-section="advanced"]', title: 'Advanced filters', icon: '⚙️', placement: 'right', text: 'Square footage, lot size, year built, DOM, list-to-sale, property type, cities and schools.' },
     { sel: '.map-tools', title: 'Map tools', icon: '🖱️', placement: 'left', text: 'Select individual areas, draw a box or a lasso. Every area inside is selected automatically.' },
     { sel: '#map', title: 'Select on the map', icon: '🎯', placement: 'center', text: 'Click any polygon to select it. With Multi-select on you can add or remove areas one by one.' },
-    { sel: '#tool-report', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Market Health, Sales · Tax · Rent, Time Series, Top Areas (forecast comparison), Month-to-Month Comparison, Forecast and Year Built. Drag a card by its handle to rearrange, or expand it to full width.' },
-    { title: 'You are ready', icon: '✅', placement: 'center', text: 'Every card is interactive: hover the charts, click a stat to recolour the map, collapse a card from its header, or pin it as a draggable box on the map. Press Tour any time to see this again.' },
+    { sel: '#tool-report, .map-tools', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Houston Market Overview, Market Health, Sales · Tax · Rent, Time Series, Top Areas (forecast comparison), Month-to-Month Comparison, Forecast and Year Built.' },
+    { sel: '#chat-fab', title: 'Ask Ressy', icon: '🐶', placement: 'left', text: 'Ressy, the AI assistant, sets up the map for you from a plain-English question: boundary, metric, period, filters and areas. Included with a free account.' },
+    // Report cards. With a report open the tour points at each button;
+    // otherwise one step sums them up (see tourSteps()).
+    { when: 'no-report', title: 'Arrange the report cards', icon: '🧩', placement: 'center', text: 'Every report card can be moved and resized: drag its ⠿ handle to a new place, press ⤢ to expand it to the full width and height, press the pin to float it as a box on the map (up to 3), or click its title to fold it. Your layout is remembered in this browser, and Reset layout puts it back. Open a report and press Tour again to see each button.' },
+    { when: 'report', sel: '#report-cards > .card [data-card-grip]', title: 'Move a card', icon: '✋', placement: 'bottom', text: 'Drag a card by its ⠿ handle to any place in the report; the other cards make room. Near the top or bottom of the window the page scrolls, so a card can travel the whole report.' },
+    { when: 'report', sel: '#report-cards > .card [data-card-expand]', title: 'Expand a card', icon: '⤢', placement: 'bottom', text: 'Cards sit two per row and scroll inside when their content is long. Press ⤢ to expand a card to the full width and its full height; press it again to return to the normal size.' },
+    { when: 'report', sel: '#report-cards > .card [data-pin-card]', title: 'Pin it to the map', icon: '📌', placement: 'bottom', text: 'The pin floats the card as a box over the map, so you can read it next to the areas. Drag a box by its title bar, click it to bring it to the front, and close it with ✕ or the pin. Up to 3 boxes at once; they refresh with every new report.' },
+    { when: 'report', sel: '#report-cards > .card .card-head', title: 'Fold a card', icon: '↕️', placement: 'bottom', text: 'Click a card title to fold the card down to its header and make room; click again to open it.' },
+    { when: 'report', sel: '#report-layout-reset', title: 'Your layout is remembered', icon: '💾', placement: 'bottom', text: 'The order of the cards and which ones are expanded are saved in this browser for your next report. Reset layout puts every card back in its original place and size. Export PDF prints the report as it is arranged.' },
+    { title: 'You are ready', icon: '✅', placement: 'center', text: 'Hover the charts for exact values and click a stat to recolour the map. Press Tour any time to see this again.' },
   ];
   let tourIdx = 0;
+  let tourList = TOUR_STEPS;
+
+  /** The steps for this tour: the report-card steps that fit the page, and
+   *  only steps whose target is on the page (so STEP X OF N and Back work). */
+  function tourSteps() {
+    const report = document.getElementById('report');
+    const open = !!(report && !report.hidden && document.querySelector('#report-cards > .card'));
+    return TOUR_STEPS.filter((st) => {
+      if (st.when === 'report' && !open) return false;
+      if (st.when === 'no-report' && open) return false;
+      return !st.sel || !!tourTarget(st);
+    });
+  }
 
   function tourTarget(step) {
     if (!step || !step.sel) return null;
     const list = String(step.sel).split(',').map((x) => x.trim());
     for (const sel of list) {
       const el = document.querySelector(sel);
-      if (el && el.offsetParent !== null) return el;
+      // getClientRects, not offsetParent: offsetParent is null for fixed
+      // elements (the Ressy button), which made the tour skip them.
+      if (el && !el.hidden && el.getClientRects().length) return el;
     }
     return null;
   }
@@ -3431,12 +3455,10 @@
 
   function showTourStep() {
     document.querySelectorAll('.tour-focus').forEach((el) => el.classList.remove('tour-focus'));
-    let guard = 0;
-    while (tourIdx < TOUR_STEPS.length && TOUR_STEPS[tourIdx].sel && !tourTarget(TOUR_STEPS[tourIdx]) && guard++ < TOUR_STEPS.length) tourIdx++;
     const modal = document.getElementById('tour-modal');
     if (!modal) return;
-    if (tourIdx >= TOUR_STEPS.length) { closeTour(); return; }
-    const step = TOUR_STEPS[tourIdx];
+    if (tourIdx >= tourList.length) { closeTour(); return; }
+    const step = tourList[tourIdx];
     const el = tourTarget(step);
     const dim = document.getElementById('tour-dim');
     if (dim) dim.hidden = !!el;
@@ -3447,11 +3469,11 @@
     document.getElementById('tour-title').textContent = step.title;
     document.getElementById('tour-text').textContent = step.text;
     document.getElementById('tour-icon').textContent = step.icon || '✦';
-    document.getElementById('tour-step').textContent = 'STEP ' + (tourIdx + 1) + ' OF ' + TOUR_STEPS.length;
+    document.getElementById('tour-step').textContent = 'STEP ' + (tourIdx + 1) + ' OF ' + tourList.length;
     const dots = document.getElementById('tour-dots');
-    if (dots) dots.innerHTML = TOUR_STEPS.map((_, i) => '<span class="tour-dot' + (i === tourIdx ? ' on' : '') + '"></span>').join('');
+    if (dots) dots.innerHTML = tourList.map((_, i) => '<span class="tour-dot' + (i === tourIdx ? ' on' : '') + '"></span>').join('');
     const next = document.getElementById('tour-next');
-    if (next) next.textContent = tourIdx === TOUR_STEPS.length - 1 ? 'Finish' : 'Next';
+    if (next) next.textContent = tourIdx === tourList.length - 1 ? 'Finish' : 'Next';
     const prev = document.getElementById('tour-prev');
     if (prev) prev.hidden = tourIdx === 0;
     modal.classList.remove('hidden');
@@ -3467,9 +3489,9 @@
   function initTour() {
     const btn = document.getElementById('btn-tour');
     if (!btn) return;
-    btn.addEventListener('click', () => { tourIdx = 0; showTourStep(); });
+    btn.addEventListener('click', () => { tourList = tourSteps(); tourIdx = 0; showTourStep(); });
     document.getElementById('tour-next')?.addEventListener('click', () => {
-      if (tourIdx >= TOUR_STEPS.length - 1) { closeTour(); return; }
+      if (tourIdx >= tourList.length - 1) { closeTour(); return; }
       tourIdx++;
       showTourStep();
     });
@@ -3482,7 +3504,7 @@
     window.addEventListener('resize', () => {
       const modal = document.getElementById('tour-modal');
       if (modal && !modal.classList.contains('hidden')) {
-        const step = TOUR_STEPS[tourIdx] || {};
+        const step = tourList[tourIdx] || {};
         placeTourCardFor(step, tourTarget(step));
       }
     });

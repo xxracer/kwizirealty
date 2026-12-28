@@ -29,7 +29,7 @@
       <a href="#data">Data</a>
     </nav>
     <div class="nav-cta">
-      <a class="btn ghost sm" href="/admin">Log in</a>
+      <a class="btn ghost sm" id="nav-login" href="/login?next=/map">Log in</a>
       <a class="btn primary sm" href="/map">Open the map</a>
     </div>
   </div>
@@ -348,6 +348,10 @@
       }
     } catch (err) { /* keep the placeholders */ }
   })();
+</script>
+<script>
+  // Signed-in members (hint set by the map's account script) go to their account.
+  try { if (localStorage.getItem('resdogs-member')) { const a = document.getElementById('nav-login'); a.textContent = 'My account'; a.href = '/account'; } } catch (err) { /* storage blocked */ }
 </script>
 </body>
 </html>

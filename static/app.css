@@ -832,6 +832,8 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 
 /* Guided tour — bottom sheet with a progress bar and a soft spotlight. */
 .tour-focus { outline: none !important; box-shadow: 0 0 0 3px rgba(96,165,250,.95), 0 0 0 9999px rgb(var(--glass) / .55); border-radius: .75rem; position: relative; z-index: 1001; }
+/* Fixed elements (Ressy's button) keep their place while highlighted; it is round. */
+.chat-fab.tour-focus { position: fixed; border-radius: 9999px; z-index: 1002; }
 
 
 /* Interactive cards */
