@@ -282,7 +282,8 @@
 
   // What the server receives: poly_ids only, never names.
   function selectedIds() {
-    return Array.from(state.selected).filter((pid) => state.features[pid]);
+    // Areas hidden by "Hide areas outside the range" never reach a report.
+    return Array.from(state.selected).filter((pid) => state.features[pid] && !isHiddenArea(pid));
   }
 
   // Human labels — only for the chat prompt.
@@ -361,6 +362,7 @@
     if (!state.autoScale && state.customMetric !== state.metric) resetToAutoScale();
     paint();
     updateSummary();
+    if (state.clipOutside) pruneHiddenSelection();
     hideOverlay();
   }
 
@@ -415,6 +417,11 @@
         : !clip ? 'Drag the Min or Max handle to set a range; areas outside it will be hidden.'
         : hidden ? `${hidden.toLocaleString()} area${hidden === 1 ? '' : 's'} hidden: ${cutLo && cutHi ? `outside ${formatValue(state.metric, lo)} – ${formatValue(state.metric, hi)}` : cutLo ? `below ${formatValue(state.metric, lo)}` : `above ${formatValue(state.metric, hi)}`}.`
         : 'Every area is inside the range.';
+      const all = $('#scale-select-visible');
+      if (all) {
+        all.hidden = !(state.clipOutside && clip && painted);
+        all.textContent = `Select all ${painted.toLocaleString()} visible area${painted === 1 ? '' : 's'}`;
+      }
     }
     $('#sum-areas').textContent = painted.toLocaleString();
   }
@@ -494,6 +501,8 @@
     if (!drop.length) return;
     drop.forEach((id) => state.selected.delete(id));
     syncSelection();
+    // An open report is recalculated on the visible areas that are left.
+    if (state.reportOpen && state.selected.size) renderReport();
     toast(`${drop.length} selected area${drop.length === 1 ? ' is' : 's are'} outside the range and ${drop.length === 1 ? 'was' : 'were'} unselected.`);
   }
 
@@ -1644,6 +1653,7 @@
   /** Select one area by poly_id, exactly like clicking its polygon. */
   function selectPoly(pid) {
     if (!state.features[pid]) return;
+    if (isHiddenArea(pid)) { toast('That area is hidden by the Scale Range filter.'); return; }
     if (state.multiSelect) {
       if (state.selected.has(pid)) state.selected.delete(pid);
       else state.selected.add(pid);
@@ -2209,6 +2219,13 @@
       if (state.autoScale) resetToAutoScale();
       updateSummary(); paint();
     });
+    const selVisible = $('#scale-select-visible');
+    if (selVisible) selVisible.addEventListener('click', () => {
+      // Every area the range leaves on the map (with a value), ready for a report.
+      state.selected = new Set(state.features.map((f, i) => (f && !isHiddenArea(i) && (state.featureColors.get(i) || {}).hasValue ? i : null)).filter((i) => i !== null));
+      syncSelection();
+      toast(`${state.selected.size.toLocaleString()} visible areas selected. Press Generate Report.`);
+    });
     const clipBox = $('#scale-clip');
     if (clipBox) clipBox.addEventListener('change', () => {
       state.clipOutside = clipBox.checked;
@@ -2343,6 +2360,7 @@
       host.innerHTML = rows || `<div class="empty-state">${empty}</div>`;
       host.querySelectorAll('[data-pid]').forEach((b) => b.addEventListener('click', () => {
         const idx = Number(b.dataset.pid);
+        if (isHiddenArea(idx)) { toast('That area is hidden by the Scale Range filter (outside the range).'); return; }
         if (state.features[idx]) {
           state.selected.clear(); state.selected.add(idx);
           const c = state.centroids[idx];
@@ -2931,10 +2949,15 @@
       else if (label && byLabel.has(label)) state.selected.add(byLabel.get(label));
       else missing += 1;
     });
+    const hiddenNow = [...state.selected].filter(isHiddenArea);
+    hiddenNow.forEach((pid) => state.selected.delete(pid));
     syncSelection();
     fitToSelection();
     updateSummary();
-    toast(missing ? `Opened "${area.name}" (${missing} area${missing === 1 ? '' : 's'} no longer exist).` : `Opened "${area.name}".`);
+    const notes = [];
+    if (missing) notes.push(`${missing} area${missing === 1 ? '' : 's'} no longer exist`);
+    if (hiddenNow.length) notes.push(`${hiddenNow.length} hidden by the Scale Range filter`);
+    toast(notes.length ? `Opened "${area.name}" (${notes.join('; ')}).` : `Opened "${area.name}".`);
   }
 
   let areaFromUrlDone = false;
@@ -3719,7 +3742,7 @@
   window.__rd = {
     state,
     select(indexes) {
-      state.selected = new Set(indexes);
+      state.selected = new Set((indexes || []).filter((i) => !isHiddenArea(i)));
       syncSelection();
     },
     openReport() {
