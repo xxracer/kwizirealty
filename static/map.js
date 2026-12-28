@@ -245,7 +245,7 @@
     const html =
       '<b class="pop-name">' + escapeHtml(props.label || props.name || '') + '</b>' +
       (rec.value == null ? '' : '<span class="pop-val">' + metricLabel + ': ' + formatValue(state.metric, rec.value) + '</span><br>') +
-      '<span class="pop-meta">' + Number(rec.count || 0).toLocaleString() + ' properties</span>' +
+      '<span class="pop-meta">' + Number(rec.count || 0).toLocaleString() + ' properties · ' + confLevel(Number(rec.count || 0)).label + ' confidence</span>' +
       (approx ? '<br><span class="pop-meta" style="color:var(--t-amber)">incl. ' + Number(approx).toLocaleString() + ' placed by proximity (approximate)</span>' : '');
     popup().setLngLat(e.lngLat).setHTML(html).addTo(state.map);
     state.map.getCanvas().style.cursor = 'pointer';
@@ -357,12 +357,15 @@
     showOverlay('Loading Data...', 'Fetching the market dataset for the map.');
     const data = await (prefetched || fetchValues());
     state.metricValues = data.values || {};
+    state.vminAll = data.vmin;
+    state.vmaxAll = data.vmax;
     state.vmin = data.vmin;
     state.vmax = data.vmax;
+    applyAutoRange();
     if (!state.autoScale && state.customMetric !== state.metric) resetToAutoScale();
     paint();
     updateSummary();
-    if (state.clipOutside) pruneHiddenSelection();
+    if (state.clipOutside || minCount() > 1) pruneHiddenSelection();
     hideOverlay();
   }
 
@@ -382,15 +385,19 @@
     // A handle left at its end means "no limit on that side": the automatic
     // range leaves out the extreme values, which would otherwise be hidden.
     const cutLo = clip && lo > state.vmin, cutHi = clip && hi < state.vmax;
-    let hidden = 0;
+    const minN = minCount(), confOn = minN > 1;
+    let hidden = 0, thinHidden = 0;
     // Every feature gets a state, so polygons that lost their data on this
     // recolour are cleared too.
     state.features.forEach((_, id) => {
       const v = state.metricValues[id] || {};
       let has = v.value !== null && v.value !== undefined;
       // While filtering, an area without a value cannot meet the range either.
-      const out = (cutLo || cutHi) && (!has || (cutLo && v.value < lo) || (cutHi && v.value > hi));
-      if (out) { has = false; hidden++; }
+      const rangeOut = (cutLo || cutHi) && (!has || (cutLo && v.value < lo) || (cutHi && v.value > hi));
+      // Confidence level: too few properties behind the number.
+      const thin = confOn && (!has || (v.count || 0) < minN);
+      const out = rangeOut || thin;
+      if (out) { has = false; hidden++; if (thin && !rangeOut) thinHidden++; }
       const color = has ? colorFor(v.value, stops, '#2c7be5') : 'rgba(0,0,0,0)';
       if (has) painted++;
       state.featureColors.set(id, { hasValue: has, color, hidden: out });
@@ -409,20 +416,23 @@
     map.setPaintProperty('areas-fill', 'fill-opacity', 0.5);
     map.setPaintProperty('areas-line', 'line-opacity', ['case', ['boolean', ['feature-state', 'hidden'], false], 0, 0.75]);
     $('#map-count').textContent = `${painted.toLocaleString()} areas with data` +
-      (hidden ? ` · ${hidden.toLocaleString()} hidden (outside the range)` : '');
+      (hidden ? ` · ${hidden.toLocaleString()} hidden by the Scale Range filters` : '');
     const note = $('#scale-clip-note');
     if (note) {
-      note.hidden = !state.clipOutside;
-      note.textContent = !state.clipOutside ? ''
-        : !clip ? 'Drag the Min or Max handle to set a range; areas outside it will be hidden.'
-        : hidden ? `${hidden.toLocaleString()} area${hidden === 1 ? '' : 's'} hidden: ${cutLo && cutHi ? `outside ${formatValue(state.metric, lo)} – ${formatValue(state.metric, hi)}` : cutLo ? `below ${formatValue(state.metric, lo)}` : `above ${formatValue(state.metric, hi)}`}.`
-        : 'Every area is inside the range.';
+      const why = [];
+      if (cutLo || cutHi) why.push(cutLo && cutHi ? `outside ${formatValue(state.metric, lo)} – ${formatValue(state.metric, hi)}` : cutLo ? `below ${formatValue(state.metric, lo)}` : `above ${formatValue(state.metric, hi)}`);
+      if (confOn) why.push(`fewer than ${minN.toLocaleString()} properties (${confLevel(minN).label} confidence and up shown)`);
+      note.hidden = !(state.clipOutside || confOn);
+      note.textContent = (state.clipOutside && !clip && !confOn) ? 'Drag the Min or Max handle to set a range; areas outside it will be hidden.'
+        : hidden ? `${hidden.toLocaleString()} area${hidden === 1 ? '' : 's'} hidden: ${why.join('; ')}.`
+        : 'Every area passes the filters.';
       const all = $('#scale-select-visible');
       if (all) {
-        all.hidden = !(state.clipOutside && clip && painted);
+        all.hidden = !(((state.clipOutside && clip) || confOn) && painted);
         all.textContent = `Select all ${painted.toLocaleString()} visible area${painted === 1 ? '' : 's'}`;
       }
     }
+    state.thinHidden = thinHidden;
     $('#sum-areas').textContent = painted.toLocaleString();
   }
 
@@ -485,6 +495,51 @@
     }
   }
 
+  /** Confidence level of an area's numbers, by how many properties they rest on.
+   *  Thresholds from resampling Houston subdivisions (90% of medians within):
+   *  1–5 worse than ±18% · 6–14 ±11–16% · 15–49 ±6–11% · 50+ within ±5%. Below 6
+   *  no distribution-free 95% interval for a median exists at all. */
+  const CONF_LEVELS = [
+    { key: 'lowest', label: 'Lowest', min: 1, max: 5 },
+    { key: 'low', label: 'Low', min: 6, max: 14 },
+    { key: 'higher', label: 'Higher', min: 15, max: 49 },
+    { key: 'highest', label: 'Highest', min: 50, max: Infinity },
+  ];
+  function confLevel(n) { return CONF_LEVELS.find((l) => n >= l.min && n <= l.max) || CONF_LEVELS[0]; }
+  function minCount() { return Math.max(1, Math.round(Number(state.minCount) || 1)); }
+
+  /** Auto scale from the areas that pass the confidence level (2nd–98th
+   *  percentile, like the server): thin areas hold the extreme values. */
+  function applyAutoRange() {
+    const minN = minCount();
+    let lo = state.vminAll, hi = state.vmaxAll;
+    if (minN > 1) {
+      const nums = Object.values(state.metricValues || {})
+        .filter((v) => v && v.value != null && (v.count || 0) >= minN).map((v) => v.value).sort((a, b) => a - b);
+      if (nums.length) {
+        const pct = (p) => nums[Math.max(0, Math.min(nums.length - 1, Math.round(p * (nums.length - 1))))];
+        lo = pct(0.02); hi = pct(0.98);
+        if (hi <= lo) hi = lo + (Math.abs(lo) * 0.01 || 1);
+      }
+    }
+    if (lo == null || hi == null) return;
+    state.vmin = lo; state.vmax = hi;
+    if (state.customMin != null) state.customMin = Math.max(lo, Math.min(hi, state.customMin));
+    if (state.customMax != null) state.customMax = Math.max(lo, Math.min(hi, state.customMax));
+  }
+
+  /** Set the minimum properties per area (buttons, the number box or Ressy). */
+  function setMinCount(n) {
+    state.minCount = Math.max(1, Math.min(5000, Math.round(Number(n) || 1)));
+    const box = $('#conf-min');
+    if (box && Number(box.value) !== state.minCount) box.value = String(state.minCount);
+    const key = state.minCount > 1 ? confLevel(state.minCount).key : 'lowest';
+    $$('#conf-seg [data-conf]').forEach((b) => b.classList.toggle('active', confLevel(Number(b.dataset.conf)).key === key));
+    applyAutoRange();
+    paint(); updateSummary();
+    pruneHiddenSelection();
+  }
+
   /** Hiding applies only when the option is on and the range is narrower than the data. */
   function clipActive() {
     if (!state.clipOutside || !state.scaleOn) return false;
@@ -503,7 +558,7 @@
     syncSelection();
     // An open report is recalculated on the visible areas that are left.
     if (state.reportOpen && state.selected.size) renderReport();
-    toast(`${drop.length} selected area${drop.length === 1 ? ' is' : 's are'} outside the range and ${drop.length === 1 ? 'was' : 'were'} unselected.`);
+    toast(`${drop.length} selected area${drop.length === 1 ? ' is' : 's are'} hidden by the Scale Range filters and ${drop.length === 1 ? 'was' : 'were'} unselected.`);
   }
 
   /** Current Min/Max of the colour scale (custom when Auto scale is off). */
@@ -2219,6 +2274,9 @@
       if (state.autoScale) resetToAutoScale();
       updateSummary(); paint();
     });
+    $$('#conf-seg [data-conf]').forEach((b) => b.addEventListener('click', () => setMinCount(Number(b.dataset.conf))));
+    const confBox = $('#conf-min');
+    if (confBox) confBox.addEventListener('change', () => setMinCount(confBox.value));
     const selVisible = $('#scale-select-visible');
     if (selVisible) selVisible.addEventListener('click', () => {
       // Every area the range leaves on the map (with a value), ready for a report.
@@ -2409,6 +2467,7 @@
       state.customMetric = state.metric;
     }
     if (typeof a.reverse === 'boolean') state.reverse = a.reverse;
+    if (a.minCount != null) { state.minCount = Math.max(1, Math.round(a.minCount)); setMinCount(state.minCount); }
     if (typeof a.hide === 'boolean') {
       state.clipOutside = a.hide;
       const box = $('#scale-clip');
@@ -2460,6 +2519,10 @@
       $('#apply-filters').hidden = true;
       state.scaleOn = true;
       resetToAutoScale();
+      state.minCount = 1;
+      $$('#conf-seg [data-conf]').forEach((b) => b.classList.toggle('active', b.dataset.conf === '1'));
+      if ($('#conf-min')) $('#conf-min').value = '1';
+      if (state.vminAll != null) { state.vmin = state.vminAll; state.vmax = state.vmaxAll; }
       $('#scale-on').checked = true;
       $('#scale-controls').hidden = false;
       $('#scale-off-hint').hidden = true;
@@ -3059,7 +3122,7 @@
       scale: (() => {
         const { lo, hi } = scaleValues();
         return { auto: !!state.autoScale, min: lo, max: hi, dataMin: state.vmin, dataMax: state.vmax,
-                 reverse: !!state.reverse, hideOutside: !!state.clipOutside };
+                 reverse: !!state.reverse, hideOutside: !!state.clipOutside, minProperties: minCount() };
       })(),
     };
   }

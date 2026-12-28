@@ -363,6 +363,18 @@
               <div class="scale-ends"><span id="scale-min-label">—</span><span id="scale-max-label">—</span></div>
               <label class="check scale-clip" title="Areas whose value is below Min or above Max get no color, no outline and cannot be selected">
                 <input type="checkbox" id="scale-clip"/> Hide areas outside the range</label>
+              <div class="conf-block">
+                <div class="conf-head"><span class="conf-title">Confidence level</span>
+                  <span class="conf-sub">minimum properties per area</span></div>
+                <div class="conf-seg" id="conf-seg" role="group" aria-label="Minimum confidence level">
+                  <button type="button" data-conf="1" class="active"><b>Lowest</b><small>all</small></button>
+                  <button type="button" data-conf="6"><b>Low</b><small>6+</small></button>
+                  <button type="button" data-conf="15"><b>Higher</b><small>15+</small></button>
+                  <button type="button" data-conf="50"><b>Highest</b><small>50+</small></button>
+                </div>
+                <label class="conf-min">At least <input type="number" id="conf-min" min="1" max="5000" step="1" value="1" inputmode="numeric"/> properties per area</label>
+                <p class="conf-help">How many properties an area's numbers are based on. Measured on Houston subdivisions, a median sale price from <b>1–5</b> properties can be off by more than ±18% (Lowest); <b>6–14</b> by about ±11–16% (Low); <b>15–49</b> by about ±6–11% (Higher); <b>50+</b> stays within about ±5% (Highest). Areas below the chosen level are hidden and cannot be selected.</p>
+              </div>
               <p class="scale-clip-note" id="scale-clip-note" hidden></p>
               <button type="button" class="link-btn scale-select-visible" id="scale-select-visible" hidden>Select all visible areas</button>
             </div>

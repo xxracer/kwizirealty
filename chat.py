@@ -123,6 +123,9 @@ TOOLS = [
                 "max": {"type": "number", "description": "Upper end of the range, in the metric's units."},
                 "reverse": {"type": "boolean", "description": "Reverse the color order."},
                 "hide_outside": {"type": "boolean", "description": "Hide and make unselectable the areas outside Min-Max."},
+                "min_properties": {"type": "number", "description": (
+                    "Confidence level: hide areas whose numbers rest on fewer properties than this. "
+                    "Levels: 1 = Lowest (show all), 6 = Low, 15 = Higher, 50 = Highest; any number works.")},
             },
         },
     },
@@ -156,6 +159,8 @@ def _scale_text(sc: dict) -> str:
         return "n/a"
     rng = "automatic" if sc.get("auto") else f"custom {sc.get('min')} to {sc.get('max')}"
     extra = [x for x, on in (("reversed", sc.get("reverse")), ("hiding areas outside", sc.get("hideOutside"))) if on]
+    if (sc.get("minProperties") or 1) > 1:
+        extra.append(f"only areas with at least {sc.get('minProperties')} properties")
     return f"{rng} (data range {sc.get('dataMin')} to {sc.get('dataMax')})" + (f", {', '.join(extra)}" if extra else "")
 
 
@@ -208,6 +213,9 @@ You answer ONLY with the internal data of this platform.
    areas outside a range, call set_color_scale. Min/Max are in the current metric's units
    (dollars, days, %, or a ratio like 0.06); "back to normal/automatic" = auto=true.
    If they also change the metric, call set_map_metric first.
+4c. "Areas with enough data / at least N sales / high confidence" = set_color_scale
+   min_properties (Low = 6, Higher = 15, Highest = 50, or the user's number). For a report
+   on those areas, tell the user to press "Select all visible areas", then Generate Report.
 5. When the user asks to highlight/find areas or asks for a report, call
    select_map_areas with generate_report=true if they asked for a report.
 6. Keep answers short (2-4 sentences) and concrete.
@@ -381,6 +389,9 @@ def _scale_tool(args: dict, context: dict) -> tuple[dict, dict | None]:
         action["max"] = float(hi)
     if "min" in action and "max" in action and action["min"] > action["max"]:
         action["min"], action["max"] = action["max"], action["min"]
+    mp = args.get("min_properties")
+    if isinstance(mp, (int, float)) and not isinstance(mp, bool):
+        action["minCount"] = max(1, min(5000, int(round(mp))))
     for key, out in (("reverse", "reverse"), ("hide_outside", "hide")):
         if isinstance(args.get(key), bool):
             action[out] = args[key]

@@ -993,3 +993,23 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .scale-clip { margin-top: .6rem; font-size: 11.5px; }
 .scale-clip-note { margin: .3rem 0 0; font-size: 10px; line-height: 1.45; color: var(--fg-muted); }
 .scale-select-visible { margin-top: .35rem; font-size: 11px; }
+
+/* Scale Range: Confidence level (minimum properties per area). */
+.conf-block { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid rgb(var(--ink) / .08); }
+.conf-head { display: flex; align-items: baseline; gap: .45rem; margin-bottom: .4rem; }
+.conf-title { font-size: 11.5px; font-weight: 700; color: var(--fg-strong); }
+.conf-sub { font-size: 10px; color: var(--fg-muted); }
+.conf-seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: .25rem; }
+.conf-seg button { display: flex; flex-direction: column; align-items: center; gap: .05rem; padding: .32rem .2rem;
+  border-radius: .5rem; border: 1px solid rgb(var(--ink) / .1); background: rgb(var(--ink) / .04);
+  color: var(--fg-2); cursor: pointer; font-family: inherit; }
+.conf-seg button b { font-size: 11px; }
+.conf-seg button small { font-size: 9.5px; color: var(--fg-muted); }
+.conf-seg button:hover { border-color: rgba(96,165,250,.5); color: var(--fg-strong); }
+.conf-seg button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+.conf-seg button.active small { color: rgba(255,255,255,.8); }
+.conf-min { display: flex; align-items: center; gap: .35rem; margin-top: .45rem; font-size: 11px; color: var(--fg-2); }
+.conf-min input { width: 4.2rem; padding: .2rem .35rem; border-radius: .35rem; border: 1px solid rgb(var(--ink) / .14);
+  background: rgb(var(--ink) / .05); color: var(--fg-strong); font-size: 11px; font-family: inherit; }
+.conf-help { margin: .4rem 0 0; font-size: 10px; line-height: 1.5; color: var(--fg-muted); }
+.conf-help b { color: var(--fg-2); }
