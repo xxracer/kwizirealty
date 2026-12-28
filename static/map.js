@@ -233,6 +233,7 @@
 
   function onHover(e) {
     if (state.tool !== 'select' || !e.features.length) return;
+    if (isHiddenArea(polyIdOf(e.features[0]))) { state.popup && state.popup.remove(); state.map.getCanvas().style.cursor = ''; return; }
     if (pointUnder(e)) { state.popup && state.popup.remove(); return; }
     const pid = polyIdOf(e.features[0]);
     const feat = state.features[pid];
@@ -259,6 +260,7 @@
     if (performance.now() - (state.drawEndedAt || 0) < 400) return;
     if (pointUnder(e)) return;
     const i = polyIdOf(e.features[0]);
+    if (isHiddenArea(i)) return;
     if (state.multiSelect) {
       if (state.selected.has(i)) state.selected.delete(i);
       else state.selected.add(i);
@@ -371,19 +373,31 @@
     // expression compiler chokes on expressions that large and the layer
     // stops drawing entirely.
     state.featureColors = new Map();
+    // "Hide areas outside the range": a value below Min or above Max is
+    // filtered out — no fill, no outline, not selectable.
+    const { lo, hi } = scaleValues();
+    const clip = clipActive();
+    // A handle left at its end means "no limit on that side": the automatic
+    // range leaves out the extreme values, which would otherwise be hidden.
+    const cutLo = clip && lo > state.vmin, cutHi = clip && hi < state.vmax;
+    let hidden = 0;
     // Every feature gets a state, so polygons that lost their data on this
     // recolour are cleared too.
     state.features.forEach((_, id) => {
       const v = state.metricValues[id] || {};
-      const has = v.value !== null && v.value !== undefined;
+      let has = v.value !== null && v.value !== undefined;
+      // While filtering, an area without a value cannot meet the range either.
+      const out = (cutLo || cutHi) && (!has || (cutLo && v.value < lo) || (cutHi && v.value > hi));
+      if (out) { has = false; hidden++; }
       const color = has ? colorFor(v.value, stops, '#2c7be5') : 'rgba(0,0,0,0)';
       if (has) painted++;
-      state.featureColors.set(id, { hasValue: has, color });
+      state.featureColors.set(id, { hasValue: has, color, hidden: out });
       map.setFeatureState(
         { source: 'areas', id },
-        { hasValue: has, color, selected: state.selected.has(id) },
+        { hasValue: has, color, hidden: out, selected: state.selected.has(id) },
       );
     });
+    state.hiddenCount = hidden;
     map.setPaintProperty('areas-fill', 'fill-color', [
       'case',
       ['boolean', ['feature-state', 'hasValue'], false],
@@ -391,7 +405,17 @@
       'rgba(0,0,0,0)',
     ]);
     map.setPaintProperty('areas-fill', 'fill-opacity', 0.5);
-    $('#map-count').textContent = `${painted.toLocaleString()} areas with data`;
+    map.setPaintProperty('areas-line', 'line-opacity', ['case', ['boolean', ['feature-state', 'hidden'], false], 0, 0.75]);
+    $('#map-count').textContent = `${painted.toLocaleString()} areas with data` +
+      (hidden ? ` · ${hidden.toLocaleString()} hidden (outside the range)` : '');
+    const note = $('#scale-clip-note');
+    if (note) {
+      note.hidden = !state.clipOutside;
+      note.textContent = !state.clipOutside ? ''
+        : !clip ? 'Drag the Min or Max handle to set a range; areas outside it will be hidden.'
+        : hidden ? `${hidden.toLocaleString()} area${hidden === 1 ? '' : 's'} hidden: ${cutLo && cutHi ? `outside ${formatValue(state.metric, lo)} – ${formatValue(state.metric, hi)}` : cutLo ? `below ${formatValue(state.metric, lo)}` : `above ${formatValue(state.metric, hi)}`}.`
+        : 'Every area is inside the range.';
+    }
     $('#sum-areas').textContent = painted.toLocaleString();
   }
 
@@ -452,6 +476,25 @@
       $('#scale-max-label').textContent = formatValue(state.metric, hi);
       setScaleHandlePositions();
     }
+  }
+
+  /** Hiding applies only when the option is on and the range is narrower than the data. */
+  function clipActive() {
+    if (!state.clipOutside || !state.scaleOn) return false;
+    const { lo, hi } = scaleValues();
+    return (lo != null && lo > state.vmin) || (hi != null && hi < state.vmax);
+  }
+  function isHiddenArea(id) {
+    const c = state.featureColors && state.featureColors.get(id);
+    return !!(c && c.hidden);
+  }
+  /** Drop selected areas that the range now hides (after a handle is released). */
+  function pruneHiddenSelection() {
+    const drop = [...state.selected].filter(isHiddenArea);
+    if (!drop.length) return;
+    drop.forEach((id) => state.selected.delete(id));
+    syncSelection();
+    toast(`${drop.length} selected area${drop.length === 1 ? ' is' : 's are'} outside the range and ${drop.length === 1 ? 'was' : 'were'} unselected.`);
   }
 
   /** Current Min/Max of the colour scale (custom when Auto scale is off). */
@@ -619,14 +662,14 @@
         const x1 = Math.max(a0.x, a1.x), y1 = Math.max(a0.y, a1.y);
         if (x1 - x0 >= 4 && y1 - y0 >= 4) {
           state.centroids.forEach((ll, i) => {
-            if (!ll) return;
+            if (!ll || isHiddenArea(i)) return;
             const p = state.map.project(ll);
             if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) state.selected.add(i);
           });
         }
       } else if (tool === 'lasso' && lasso.length >= 3) {
         state.centroids.forEach((ll, i) => {
-          if (!ll) return;
+          if (!ll || isHiddenArea(i)) return;
           const p = state.map.project(ll);
           if (pointInPolygon(p.x, p.y, lasso)) state.selected.add(i);
         });
@@ -2135,6 +2178,12 @@
       if (state.autoScale) resetToAutoScale();
       updateSummary(); paint();
     });
+    const clipBox = $('#scale-clip');
+    if (clipBox) clipBox.addEventListener('change', () => {
+      state.clipOutside = clipBox.checked;
+      paint(); updateSummary();
+      if (state.clipOutside) pruneHiddenSelection();
+    });
     $('#reverse-colors').addEventListener('click', () => {
       state.reverse = !state.reverse;
       paint(); updateSummary();
@@ -2187,6 +2236,7 @@
         };
         const onUp = () => {
           el.classList.remove('active');
+          if (state.clipOutside) pruneHiddenSelection();
           el.removeEventListener('pointermove', onMove);
           el.removeEventListener('pointerup', onUp);
           el.removeEventListener('pointercancel', onUp);
