@@ -16,6 +16,7 @@ Routes:
 import readonly  # noqa: F401 - must load first: installs the READ_ONLY guard
 import json
 import os
+import re
 import time
 import urllib.parse
 from typing import Any
@@ -627,8 +628,62 @@ def _search_score(query: str, name: str) -> int:
     return score
 
 
+def _looks_like_address(term: str) -> bool:
+    """A house number plus a street: "1600 Main St", "20333 Katy Fwy 77450"."""
+    return bool(re.search(r"\d", term)) and bool(re.search(r"[A-Za-z]{2,}", term)) and len(term) >= 6
+
+
+_GEOCODE_CACHE: dict = {}   # address -> (lat, lng, matched); successes only
+
+
+def _geocode(term: str):
+    """(lat, lng, matched address) for a Houston-area address, or None.
+
+    Google Geocoding when GOOGLE_MAPS_API_KEY is set; otherwise (or if Google
+    fails) the free U.S. Census Bureau geocoder, which needs no key."""
+    cache_key = " ".join(term.upper().split())
+    if cache_key in _GEOCODE_CACHE:
+        return _GEOCODE_CACHE[cache_key]
+    hit = _geocode_remote(term)
+    if hit:
+        if len(_GEOCODE_CACHE) > 2000:
+            _GEOCODE_CACHE.clear()
+        _GEOCODE_CACHE[cache_key] = hit
+    return hit
+
+
+def _geocode_remote(term: str):
+    import urllib.request
+
+    q = term if re.search(r"\b(TX|Texas)\b", term, re.I) else f"{term}, TX"
+    key = fd._env("GOOGLE_MAPS_API_KEY")
+    if key:
+        try:
+            url = ("https://maps.googleapis.com/maps/api/geocode/json?address="
+                   + urllib.parse.quote(q) + "&key=" + key)
+            with urllib.request.urlopen(url, timeout=10) as r:
+                res = (json.loads(r.read().decode()).get("results") or [None])[0]
+            if res:
+                loc = res["geometry"]["location"]
+                return float(loc["lat"]), float(loc["lng"]), res.get("formatted_address") or term
+        except Exception as exc:  # noqa: BLE001
+            print("[search] Google geocode failed, trying Census:", exc)
+    try:
+        url = ("https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?"
+               + urllib.parse.urlencode({"address": q, "benchmark": "Public_AR_Current", "format": "json"}))
+        with urllib.request.urlopen(url, timeout=12) as r:
+            matches = json.loads(r.read().decode())["result"]["addressMatches"]
+        if matches:
+            m = matches[0]
+            return float(m["coordinates"]["y"]), float(m["coordinates"]["x"]), m.get("matchedAddress") or term
+    except Exception as exc:  # noqa: BLE001
+        print("[search] Census geocode failed:", exc)
+    return None
+
+
 @app.get("/api/search")
-def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20):
+def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20,
+               geocode: int = 0):
     """Search areas by name (the sidebar's Search section)."""
     term = (q or "").strip()
     if not term:
@@ -650,42 +705,34 @@ def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, 
         for _s, _l, poly_id in scored[:limit]
     ]
 
-    # Address fallback (needs GOOGLE_MAPS_API_KEY): geocode and return the
-    # polygon that contains the address — the old app searched addresses.
-    if not results and any(ch.isdigit() for ch in term):
-        key = fd._env("GOOGLE_MAPS_API_KEY")
-        if key:
-            import urllib.parse
-            import urllib.request
-
-            url = (
-                "https://maps.googleapis.com/maps/api/geocode/json?address="
-                + urllib.parse.quote(term)
-                + "&key="
-                + key
-            )
+    # Address lookup (only when the user presses Go / Enter: geocode=1, so
+    # typing does not send a request per keystroke): geocode, then return
+    # the polygon that contains the address.
+    if not results and geocode and _looks_like_address(term):
+        hit = _geocode(term)
+        if hit:
+            lat, lng, matched = hit
             try:
-                with urllib.request.urlopen(url, timeout=15) as r:
-                    data = json.loads(r.read().decode())
-                loc = (data.get("results") or [{}])[0].get("geometry", {}).get("location")
-                if loc:
-                    from shapely.geometry import Point
+                from shapely.geometry import Point
 
-                    tree, geoms, _names, fids, _bases = engine._get_index(boundary)
-                    pt = Point(float(loc["lng"]), float(loc["lat"]))
-                    hits = [k for k in tree.query(pt) if geoms[k].intersects(pt)]
-                    idx = min(hits, key=lambda k: geoms[k].area) if hits else None
-                    if idx is None and len(geoms):
-                        idx = tree.nearest(pt)
-                        if geoms[idx].distance(pt) * 111.0 > 2.0:
-                            idx = None
-                    if idx is not None:
-                        # idx is a position in the STRtree, which skips
-                        # unusable features — fids maps it to the poly_id.
-                        poly_id = fids[idx]
-                        results = [{"poly_id": poly_id, "label": pidx["labels"][poly_id]}]
+                tree, geoms, _names, fids, _bases = engine._get_index(boundary)
+                pt = Point(lng, lat)
+                hits = [k for k in tree.query(pt) if geoms[k].intersects(pt)]
+                idx = min(hits, key=lambda k: geoms[k].area) if hits else None
+                if idx is None and len(geoms):
+                    idx = tree.nearest(pt)
+                    if geoms[idx].distance(pt) * 111.0 > 2.0:
+                        idx = None
+                if idx is not None:
+                    # idx is a position in the STRtree, which skips
+                    # unusable features — fids maps it to the poly_id.
+                    poly_id = fids[idx]
+                    results = [{"poly_id": poly_id, "label": pidx["labels"][poly_id], "address": matched}]
+                else:
+                    return JSONResponse({"results": [], "address": matched,
+                                         "message": "That address is outside the mapped areas."})
             except Exception as exc:  # noqa: BLE001
-                print("[search] geocode failed:", exc)
+                print("[search] polygon lookup failed:", exc)
 
     return JSONResponse({"results": results})
 

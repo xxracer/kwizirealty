@@ -18,6 +18,9 @@ then redeploy.
   - Cloudflare dashboard → Turnstile → Add widget; domains `resdogs.app`,
     `www.resdogs.app`, `kwizirealty.vercel.app`
   - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`
+- [ ] *Optional:* **Address search via Google** — `GOOGLE_MAPS_API_KEY` (Geocoding API
+      enabled). Not required: without it, address search uses the free U.S. Census
+      Bureau geocoder; Google is a little better with partial or misspelled addresses.
 
 ## After the variables are set
 
