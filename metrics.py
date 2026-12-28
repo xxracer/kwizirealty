@@ -190,6 +190,12 @@ DEFAULT_FILTERS = {
     "elementaryRating": [], "middleRating": [], "highRating": [],
 }
 
+# Most areas one report may cover. Measured on resdogs.app (Dec 2026): 3,000
+# subdivisions report in ~2.3 s, but ~5,000 break every report call with
+# "414 URI Too Long" (the selection travels in the URL). 2,500 keeps a margin.
+MAX_REPORT_AREAS = 2500
+REPORT_TIMEOUT_MS = 60000
+
 RATING_OPTIONS = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"]
 
 # The eight range controls, verbatim labels + bounds (page.tsx).

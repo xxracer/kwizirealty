@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 
 import engine
-from metrics import DEFAULT_FILTERS, RATING_OPTIONS
+from metrics import DEFAULT_FILTERS, MAX_REPORT_AREAS, RATING_OPTIONS
 import firebase_data as fd
 from metrics import BOUNDARY_BY_KEY, METRIC_BY_KEY
 
@@ -108,6 +108,16 @@ TOOLS = [
                 },
             },
         },
+    },
+    {
+        "name": "report_matching_areas",
+        "description": (
+            "Generate the report on EVERY area the map shows after the other changes in this turn "
+            "(boundary, metric, period, filters, color range with hide_outside, min_properties). Use it "
+            "for requests like 'report for subdivisions with rent-to-sale above 0.1 and the highest "
+            "confidence'. Set those first, then call this. It refuses when too many areas match."
+        ),
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "set_color_scale",
@@ -214,8 +224,11 @@ You answer ONLY with the internal data of this platform.
    (dollars, days, %, or a ratio like 0.06); "back to normal/automatic" = auto=true.
    If they also change the metric, call set_map_metric first.
 4c. "Areas with enough data / at least N sales / high confidence" = set_color_scale
-   min_properties (Low = 6, Higher = 15, Highest = 50, or the user's number). For a report
-   on those areas, tell the user to press "Select all visible areas", then Generate Report.
+   min_properties (Low = 6, Higher = 15, Highest = 50, or the user's number).
+4d. "Report for <areas> with <metric> above/below X ..." = set the boundary and metric, then
+   set_color_scale (min/max, hide_outside=true, min_properties if asked), then
+   report_matching_areas. If it answers too many areas, give the number and the limit and
+   ask the user to narrow it down; never claim a report was generated when it was refused.
 5. When the user asks to highlight/find areas or asks for a report, call
    select_map_areas with generate_report=true if they asked for a report.
 6. Keep answers short (2-4 sentences) and concrete.
@@ -402,6 +415,39 @@ def _scale_tool(args: dict, context: dict) -> tuple[dict, dict | None]:
             "dataRange": [scale.get("dataMin"), scale.get("dataMax")]}, action
 
 
+def _matching_count(context: dict) -> int:
+    """How many areas the map would show for this context (value, range, confidence)."""
+    ctx = context or {}
+    boundary = ctx.get("boundary") if ctx.get("boundary") in BOUNDARY_BY_KEY else "subdivisions"
+    metric = ctx.get("metric") if ctx.get("metric") in METRIC_BY_KEY else "Close Price"
+    filters = ctx.get("filters") if isinstance(ctx.get("filters"), dict) else {}
+    values = engine.aggregate_by_poly(metric, boundary, {**DEFAULT_FILTERS, **filters}, ctx.get("period") or "r5y")
+    sc = ctx.get("scale") or {}
+    hide = bool(sc.get("hideOutside")) and not sc.get("auto")
+    lo = sc.get("min") if hide and sc.get("minCut") else None
+    hi = sc.get("max") if hide and sc.get("maxCut") else None
+    min_n = int(sc.get("minProperties") or 1)
+    return sum(
+        1 for v in values.values()
+        if v.get("value") is not None and int(v.get("count") or 0) >= min_n
+        and (lo is None or v["value"] >= lo) and (hi is None or v["value"] <= hi)
+    )
+
+
+def _report_matching(context: dict) -> tuple[dict, dict | None]:
+    try:
+        n = _matching_count(context)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"could not count the areas: {str(exc)[:120]}"}, None
+    if n == 0:
+        return {"ok": False, "matching_areas": 0, "error": "no area matches these settings"}, None
+    if n > MAX_REPORT_AREAS:
+        return {"ok": False, "matching_areas": n, "limit": MAX_REPORT_AREAS,
+                "error": "too many areas for one report: ask the user to narrow it down "
+                         "(higher confidence level, a tighter range, filters, or fewer areas)"}, None
+    return {"ok": True, "matching_areas": n}, {"type": "report_visible"}
+
+
 def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
     # The context comes from the browser: keep only known keys.
     boundary = context.get("boundary")
@@ -446,6 +492,9 @@ def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
     if name == "set_color_scale":
         return _scale_tool(args, context)
 
+    if name == "report_matching_areas":
+        return _report_matching(context)
+
     if name == "get_area_stats":
         matched = _match_areas(boundary, args.get("areas") or [])
         if not matched:
@@ -476,11 +525,30 @@ def _follow(context: dict, action: dict) -> None:
         context["boundary"] = action.get("boundary")
     elif kind == "set_metric":
         context["metric"] = action.get("metric")
+        # a new metric drops a custom range (the map does the same)
+        sc = dict(context.get("scale") or {})
+        sc.update({"auto": True, "minCut": False, "maxCut": False})
+        context["scale"] = sc
     elif kind == "set_period":
         context["period"] = action.get("period")
     elif kind == "set_filters":
         base = context.get("filters") if isinstance(context.get("filters"), dict) else {}
+        if action.get("reset"):
+            base = dict(DEFAULT_FILTERS)
         context["filters"] = {**base, **(action.get("filters") or {})}
+    elif kind == "set_scale":
+        sc = dict(context.get("scale") or {})
+        if action.get("auto"):
+            sc.update({"auto": True, "minCut": False, "maxCut": False})
+        if "min" in action:
+            sc.update({"auto": False, "min": action["min"], "minCut": True})
+        if "max" in action:
+            sc.update({"auto": False, "max": action["max"], "maxCut": True})
+        if "hide" in action:
+            sc["hideOutside"] = action["hide"]
+        if "minCount" in action:
+            sc["minProperties"] = action["minCount"]
+        context["scale"] = sc
 
 
 def reply(messages: list[dict], context: dict) -> dict:

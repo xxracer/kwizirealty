@@ -35,6 +35,8 @@ import ads
 import engine
 import firebase_data as fd
 from metrics import (
+    MAX_REPORT_AREAS,
+    REPORT_TIMEOUT_MS,
     BOUNDARIES,
     BOUNDARY_BY_KEY,
     DEFAULT_BOUNDARY,
@@ -144,6 +146,14 @@ def _filters_from_query(q) -> dict:
     return f
 
 
+def _report_selection(q) -> list[int]:
+    """The selection of a report endpoint, refused above MAX_REPORT_AREAS."""
+    ids = _selected_from_query(q)
+    if len(ids) > MAX_REPORT_AREAS:
+        raise HTTPException(status_code=413, detail="too_many_areas")
+    return ids
+
+
 def _selected_from_query(q) -> list[int]:
     """The selection as poly_ids (`selected=12|57|301`), like Real_Stat's
     selected_poly_ids. Anything that is not an integer is ignored."""
@@ -194,6 +204,8 @@ def map_page(request: Request):
         "defaultPeriod": DEFAULT_PERIOD,
         "palette": FIXED_PALETTE,
         "defaultFilters": DEFAULT_FILTERS,
+        "maxReportAreas": MAX_REPORT_AREAS,
+        "reportTimeoutMs": REPORT_TIMEOUT_MS,
         # Rolling windows are anchored on the dataset's last close date — the
         # same anchor the original analytics app uses. The UI shows the exact
         # range so "Last 12 months" can never be confused with "Calendar 2025".
@@ -421,7 +433,7 @@ def api_market_health(
     filters = _filters_from_query(q)
     boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
-    poly_ids = _selected_from_query(q)
+    poly_ids = _report_selection(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse({"marketHealth": engine.market_health(
         filters, boundary, selection, metric, _health_days(q))})
@@ -443,7 +455,7 @@ def api_forecast(
     filters = _filters_from_query(q)
     boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
-    poly_ids = _selected_from_query(q)
+    poly_ids = _report_selection(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse(engine.prophet_forecast(metric, filters, period, boundary, selection))
 
@@ -492,7 +504,7 @@ def api_time_series(
     filters = _filters_from_query(q)
     boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
-    poly_ids = _selected_from_query(q)
+    poly_ids = _report_selection(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse(engine.time_series_detail(metric, filters, period, boundary, selection, grain))
 
@@ -509,7 +521,7 @@ def api_forecast_comparison(
     filters = _filters_from_query(q)
     boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
-    poly_ids = _selected_from_query(q)
+    poly_ids = _report_selection(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse(engine.forecast_comparison(metric, filters, period, boundary, selection))
 
@@ -526,7 +538,7 @@ def api_report(
     filters = _filters_from_query(q)
     boundary = _allowed_boundary(request, boundary)
     metric = metric if metric in METRIC_BY_KEY else DEFAULT_METRIC
-    poly_ids = _selected_from_query(q)
+    poly_ids = _report_selection(q)
     # Only poly_ids that exist in this boundary; a selection that resolves to
     # no polygon matches nothing (it must not silently become city-wide).
     valid_ids = engine.valid_poly_ids(boundary, poly_ids)

@@ -645,6 +645,20 @@
 </div>
 
 <!-- ── save the selected areas ──────────────────────────────────────────── -->
+<div id="narrow-modal" class="umodal hidden" role="dialog" aria-modal="true" aria-labelledby="narrow-title">
+  <div class="dlg">
+    <button class="modal-close" type="button" data-close aria-label="Close">✕</button>
+    <h3 id="narrow-title">Please narrow the report down</h3>
+    <p id="narrow-text"></p>
+    <ul class="narrow-tips">
+      <li>Raise the <b>Confidence level</b> (Scale Range) so only areas with enough properties stay.</li>
+      <li>Tighten the color range and tick <b>Hide areas outside the range</b>.</li>
+      <li>Add <b>Property Filters</b>, a shorter <b>Close Period</b>, or select fewer areas.</li>
+    </ul>
+    <div class="dlg-actions"><button class="btn" type="button" data-close>OK</button></div>
+  </div>
+</div>
+
 <div id="save-modal" class="umodal hidden" role="dialog" aria-modal="true" aria-labelledby="save-title">
   <form class="dlg" id="save-form" novalidate>
     <button class="modal-close" type="button" data-close aria-label="Close">✕</button>

@@ -142,14 +142,29 @@
     const token = auth ? await auth.token() : null;
     return token ? { Authorization: 'Bearer ' + token } : {};
   }
+  // Report endpoints get a time limit: past it the request is stopped and
+  // the user is asked to narrow the selection down.
+  const REPORT_TIMEOUT_MS = B.reportTimeoutMs || 60000;
+  const MAX_REPORT_AREAS = B.maxReportAreas || 2500;
   async function api(path, params, opts) {
     const url = path + (params ? '?' + params.toString() : '');
     const o = opts || {};
-    const res = await fetch(url, {
-      method: o.method || 'GET',
-      body: o.body,
-      headers: { ...(o.body ? { 'Content-Type': 'application/json' } : {}), ...(await authHeaders()) },
-    });
+    const ctrl = o.timeout ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), o.timeout) : null;
+    let res;
+    try {
+      res = await fetch(url, {
+        method: o.method || 'GET',
+        body: o.body,
+        signal: ctrl ? ctrl.signal : undefined,
+        headers: { ...(o.body ? { 'Content-Type': 'application/json' } : {}), ...(await authHeaders()) },
+      });
+    } catch (err) {
+      if (err && err.name === 'AbortError') { const e = new Error('timeout'); e.status = 408; e.timeout = true; throw e; }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     if (!res.ok) {
       let detail = '';
       try { detail = (await res.json()).detail || ''; } catch (err) { /* not JSON */ }
@@ -524,8 +539,12 @@
     }
     if (lo == null || hi == null) return;
     state.vmin = lo; state.vmax = hi;
-    if (state.customMin != null) state.customMin = Math.max(lo, Math.min(hi, state.customMin));
-    if (state.customMax != null) state.customMax = Math.max(lo, Math.min(hi, state.customMax));
+  }
+
+  /** Every area the map shows now (with a value, not hidden by the filters). */
+  function selectAllVisible() {
+    state.selected = new Set(state.features.map((f, i) => (f && !isHiddenArea(i) && (state.featureColors.get(i) || {}).hasValue ? i : null)).filter((i) => i !== null));
+    syncSelection();
   }
 
   /** Set the minimum properties per area (buttons, the number box or Ressy). */
@@ -760,13 +779,46 @@
   }
 
   // ── report ────────────────────────────────────────────────────────────────
+  /** Too many areas (or too slow) for one report: stop and ask to narrow it down. */
+  function askToNarrow(reason) {
+    const n = selectedIds().length;
+    $('#narrow-text').textContent = reason === 'timeout'
+      ? `This report took longer than ${Math.round(REPORT_TIMEOUT_MS / 1000)} seconds and was stopped (${n.toLocaleString()} areas selected). A smaller selection reports in a few seconds.`
+      : `${n.toLocaleString()} areas are selected; one report covers at most ${MAX_REPORT_AREAS.toLocaleString()}. Larger selections are slow and can fail.`;
+    modal('narrow-modal', true);
+    state.reportOpen = false;
+    $('#report').hidden = true;
+    syncSelection();
+  }
+  function reportTooBig() { return selectedIds().length > MAX_REPORT_AREAS; }
+
+  /** Open the report for the selection (the button, Ressy), unless it is too big. */
+  async function openReport() {
+    if (!selectedIds().length) { toast('Select one or more areas first.'); return false; }
+    if (reportTooBig()) { askToNarrow('size'); return false; }
+    state.reportOpen = true;
+    $('#report').hidden = false;
+    $('#tool-report').hidden = true;
+    const ok = await renderReport();
+    if (ok !== false) $('#report').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return ok !== false;
+  }
+
   async function renderReport() {
+    if (reportTooBig()) { askToNarrow('size'); return false; }
     const params = filterQuery();
     params.set('boundary', state.boundary);
     params.set('metric', state.metric);
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
-    const data = await api('/api/report', params);
+    let data;
+    try {
+      data = await api('/api/report', params, { timeout: REPORT_TIMEOUT_MS });
+    } catch (err) {
+      if (err.timeout || err.status === 413 || err.status === 414 || err.status === 504) { askToNarrow(err.timeout || err.status === 504 ? 'timeout' : 'size'); return false; }
+      toast('The report could not be loaded. ' + (err.message || ''));
+      return false;
+    }
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats, data.current);
     loadMarketOverview();
@@ -858,7 +910,7 @@
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(d));
     try {
-      const data = await api('/api/market-health', params);
+      const data = await api('/api/market-health', params, { timeout: REPORT_TIMEOUT_MS });
       renderMarketHealth(data.marketHealth);
       refreshMapWindows();
     } catch (err) {
@@ -988,7 +1040,7 @@
     params.set('selected', selectedIds().join('|'));
     if (state.tsGrain) params.set('grain', state.tsGrain);
     let data;
-    try { data = await api('/api/time-series', params); }
+    try { data = await api('/api/time-series', params, { timeout: REPORT_TIMEOUT_MS }); }
     catch (err) { data = { status: 'error', message: 'The time series could not be loaded.' }; }
     if (seq !== tsSeq) return;
     host.classList.remove('ts-busy');
@@ -1595,7 +1647,7 @@
     params.set('metric', state.metric);
     params.set('selected', selectedIds().join('|'));
     let data;
-    try { data = await api('/api/forecast-comparison', params); }
+    try { data = await api('/api/forecast-comparison', params, { timeout: REPORT_TIMEOUT_MS }); }
     catch (err) { data = { status: 'error', message: 'The forecast comparison could not be loaded.' }; }
     if (seq !== fcCmpSeq) return;
     state.lastComparison = data;
@@ -1890,7 +1942,7 @@
     params.set('selected', selectedIds().join('|'));
     let data;
     try {
-      data = await api('/api/forecast', params);
+      data = await api('/api/forecast', params, { timeout: REPORT_TIMEOUT_MS });
     } catch (err) {
       data = { status: 'error', message: 'The forecast could not be loaded.' };
     }
@@ -2279,10 +2331,11 @@
     if (confBox) confBox.addEventListener('change', () => setMinCount(confBox.value));
     const selVisible = $('#scale-select-visible');
     if (selVisible) selVisible.addEventListener('click', () => {
-      // Every area the range leaves on the map (with a value), ready for a report.
-      state.selected = new Set(state.features.map((f, i) => (f && !isHiddenArea(i) && (state.featureColors.get(i) || {}).hasValue ? i : null)).filter((i) => i !== null));
-      syncSelection();
-      toast(`${state.selected.size.toLocaleString()} visible areas selected. Press Generate Report.`);
+      selectAllVisible();
+      const n = state.selected.size;
+      toast(n > MAX_REPORT_AREAS
+        ? `${n.toLocaleString()} visible areas selected: too many for one report (limit ${MAX_REPORT_AREAS.toLocaleString()}). Narrow the filters first.`
+        : `${n.toLocaleString()} visible areas selected. Press Generate Report.`);
     });
     const clipBox = $('#scale-clip');
     if (clipBox) clipBox.addEventListener('change', () => {
@@ -2362,13 +2415,7 @@
     $('#tool-clear').addEventListener('click', () => { state.selected.clear(); syncSelection(); });
     $('#multi-select').addEventListener('change', (e) => { state.multiSelect = e.target.checked; });
     $('#apply-filters').addEventListener('click', applyFilters);
-    $('#tool-report').addEventListener('click', async () => {
-      state.reportOpen = true;
-      $('#report').hidden = false;
-      $('#tool-report').hidden = true;
-      await renderReport();
-      $('#report').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
+    $('#tool-report').addEventListener('click', () => openReport());
     $('#report-back').addEventListener('click', () => {
       state.reportOpen = false;
       $('#report').hidden = true;
@@ -2454,20 +2501,21 @@
 
   /** The assistant's color-bar changes: range, automatic, reverse, hide outside. */
   function applyScaleAction(a) {
+    if (a.minCount != null) { state.minCount = Math.max(1, Math.round(a.minCount)); applyAutoRange(); }
     if (a.auto) resetToAutoScale();
     if (a.min != null || a.max != null) {
-      const clampV = (v) => Math.max(state.vmin, Math.min(state.vmax, v));
+      // Exact values from the request (0.10 stays 0.10, even beyond the
+      // automatic range); an end not given stays open.
       const { lo, hi } = scaleValues();
       state.autoScale = false;
       const auto = $('#auto-scale');
       if (auto) auto.checked = false;
-      state.customMin = a.min != null ? clampV(a.min) : lo;
-      state.customMax = a.max != null ? clampV(a.max) : hi;
+      state.customMin = a.min != null ? a.min : lo;
+      state.customMax = a.max != null ? a.max : hi;
       if (state.customMin > state.customMax) [state.customMin, state.customMax] = [state.customMax, state.customMin];
       state.customMetric = state.metric;
     }
     if (typeof a.reverse === 'boolean') state.reverse = a.reverse;
-    if (a.minCount != null) { state.minCount = Math.max(1, Math.round(a.minCount)); setMinCount(state.minCount); }
     if (typeof a.hide === 'boolean') {
       state.clipOutside = a.hide;
       const box = $('#scale-clip');
@@ -2480,6 +2528,7 @@
       $('#scale-controls').hidden = false;
       $('#scale-off-hint').hidden = true;
     }
+    if (a.minCount != null) setMinCount(state.minCount);      // syncs the buttons, repaints, prunes
     paint(); updateSummary();
     if (state.clipOutside) pruneHiddenSelection();
   }
@@ -3122,6 +3171,7 @@
       scale: (() => {
         const { lo, hi } = scaleValues();
         return { auto: !!state.autoScale, min: lo, max: hi, dataMin: state.vmin, dataMax: state.vmax,
+                 minCut: !state.autoScale && lo > state.vmin, maxCut: !state.autoScale && hi < state.vmax,
                  reverse: !!state.reverse, hideOutside: !!state.clipOutside, minProperties: minCount() };
       })(),
     };
@@ -3173,13 +3223,12 @@
           const c = state.centroids[idx[0]];
           if (c) state.map.flyTo({ center: c, zoom: 12 });
         }
-        if (a.report) {
-          state.reportOpen = true;
-          $('#report').hidden = false;
-          $('#tool-report').hidden = true;
-          await renderReport();
-          $('#report').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        if (a.report) await openReport();
+      } else if (a.type === 'report_visible') {
+        // Ressy: a report on every area the map shows now (its range,
+        // confidence level and filters were set by the actions before).
+        selectAllVisible();
+        await openReport();
       } else if (a.type === 'ask') {
         chatOptions(a.options || [], a.multi);
       }
