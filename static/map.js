@@ -75,6 +75,7 @@
     if (f === 'pct4') return n.toFixed(4) + '%';
     if (f === 'days') return Math.round(n) + 'd';
     if (f === 'ratio') return n.toFixed(2);
+    if (f === 'ratio3') return n.toFixed(3);   // Rent-to-Sale Ratio (0.065): was shown as 0
     if (f === 'score') return n.toFixed(0);
     return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
   }
@@ -87,6 +88,7 @@
     if (f === 'pct4') return n.toFixed(4) + '%';
     if (f === 'days') return Math.round(n) + 'd';
     if (f === 'ratio') return n.toFixed(2);
+    if (f === 'ratio3') return n.toFixed(3);   // Rent-to-Sale Ratio (0.065): was shown as 0
     if (f === 'score') return n.toFixed(0);
     return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
   }
