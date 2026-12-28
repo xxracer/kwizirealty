@@ -992,3 +992,4 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 /* Scale range: "Hide areas outside the range". */
 .scale-clip { margin-top: .6rem; font-size: 11.5px; }
 .scale-clip-note { margin: .3rem 0 0; font-size: 10px; line-height: 1.45; color: var(--fg-muted); }
+.scale-select-visible { margin-top: .35rem; font-size: 11px; }
