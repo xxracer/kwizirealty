@@ -994,3 +994,7 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .yb-bar.top { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
 .yb-decades .yb-row:hover .yb-bar, .yb-decades .yb-row.active .yb-bar { filter: brightness(1.2); }
 .yb-decades .yb-n { font-variant-numeric: tabular-nums; text-align: right; }
+
+/* Scale range: "Hide areas outside the range". */
+.scale-clip { margin-top: .6rem; font-size: 11.5px; }
+.scale-clip-note { margin: .3rem 0 0; font-size: 10px; line-height: 1.45; color: var(--fg-muted); }
