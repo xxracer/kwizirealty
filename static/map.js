@@ -2326,6 +2326,56 @@
     $('#search-go').addEventListener('click', () => { clearTimeout(timer); run(true); });
   }
 
+  /** Show the applied city / school lists and rating chips (after the assistant or a reset). */
+  function syncListFilters() {
+    [['#sel-cities', 'cities'], ['#sel-districts', 'schoolDistricts'], ['#sel-elementary', 'elementary'],
+     ['#sel-middle', 'middle'], ['#sel-high', 'highschools']].forEach(([sel, key]) => {
+      const el = $(sel);
+      if (!el) return;
+      const want = new Set(state.applied[key] || []);
+      // A value Ressy matched may be outside the dropdown's top 200: add it.
+      want.forEach((v) => {
+        if (![...el.options].some((o) => o.value === v)) el.add(new Option(v, v));
+      });
+      [...el.options].forEach((o) => { o.selected = want.has(o.value); });
+    });
+    $$('[data-rating]').forEach((wrap) => {
+      const want = new Set(state.applied[wrap.dataset.rating] || []);
+      wrap.querySelectorAll('.chip').forEach((chip) => chip.classList.toggle('active', want.has(chip.dataset.grade)));
+    });
+  }
+
+  /** The assistant's color-bar changes: range, automatic, reverse, hide outside. */
+  function applyScaleAction(a) {
+    if (a.auto) resetToAutoScale();
+    if (a.min != null || a.max != null) {
+      const clampV = (v) => Math.max(state.vmin, Math.min(state.vmax, v));
+      const { lo, hi } = scaleValues();
+      state.autoScale = false;
+      const auto = $('#auto-scale');
+      if (auto) auto.checked = false;
+      state.customMin = a.min != null ? clampV(a.min) : lo;
+      state.customMax = a.max != null ? clampV(a.max) : hi;
+      if (state.customMin > state.customMax) [state.customMin, state.customMax] = [state.customMax, state.customMin];
+      state.customMetric = state.metric;
+    }
+    if (typeof a.reverse === 'boolean') state.reverse = a.reverse;
+    if (typeof a.hide === 'boolean') {
+      state.clipOutside = a.hide;
+      const box = $('#scale-clip');
+      if (box) box.checked = a.hide;
+    }
+    if (!state.scaleOn) {
+      state.scaleOn = true;
+      const on = $('#scale-on');
+      if (on) on.checked = true;
+      $('#scale-controls').hidden = false;
+      $('#scale-off-hint').hidden = true;
+    }
+    paint(); updateSummary();
+    if (state.clipOutside) pruneHiddenSelection();
+  }
+
   /** Show the applied Property Type choice (after a reset, a saved session or the assistant). */
   function syncPropertyTypeSelect() {
     const pt = $('#sel-property-type');
@@ -2952,6 +3002,11 @@
       selectedNames: selectedLabels(),
       filters: state.applied,
       stats: { count },
+      scale: (() => {
+        const { lo, hi } = scaleValues();
+        return { auto: !!state.autoScale, min: lo, max: hi, dataMin: state.vmin, dataMax: state.vmax,
+                 reverse: !!state.reverse, hideOutside: !!state.clipOutside };
+      })(),
     };
   }
 
@@ -2978,7 +3033,9 @@
         if (p) $('#period-label').textContent = p.label;
         await refreshAll();
       } else if (a.type === 'set_filters') {
-        Object.entries(a.filters || {}).forEach(([k, v]) => {
+        const patch = a.reset ? { ...JSON.parse(JSON.stringify(B.defaultFilters)), ...(a.filters || {}) } : (a.filters || {});
+        Object.entries(patch).forEach(([k, v]) => {
+          if (k === 'period') return;
           state.draft[k] = v;
           state.applied[k] = v;
           const input = document.querySelector(`input[data-key="${k}"]`);
@@ -2986,8 +3043,12 @@
           const sel = document.querySelector(`select[data-filter="${k}"]`);
           if (sel) sel.value = String(v);
         });
+        syncListFilters();
         syncPropertyTypeSelect();
+        $('#apply-filters').hidden = true;
         await refreshAll();
+      } else if (a.type === 'set_scale') {
+        applyScaleAction(a);
       } else if (a.type === 'select_areas') {
         const idx = (a.poly_ids || []).map(Number).filter((pid) => state.features[pid]);
         if (idx.length) {
@@ -3439,7 +3500,7 @@
     { sel: '.map-tools', title: 'Map tools', icon: '🖱️', placement: 'left', text: 'Select individual areas, draw a box or a lasso. Every area inside is selected automatically.' },
     { sel: '#map', title: 'Select on the map', icon: '🎯', placement: 'center', text: 'Click any polygon to select it. With Multi-select on you can add or remove areas one by one.' },
     { sel: '#tool-report, .map-tools', title: 'Generate the report', icon: '📈', placement: 'left', text: 'After selecting areas, press Generate Report. The report opens below the map with Houston Market Overview, Market Health, Sales · Tax · Rent, Time Series, Top Areas (forecast comparison), Month-to-Month Comparison, Forecast and Year Built.' },
-    { sel: '#chat-fab', title: 'Ask Ressy', icon: '🐶', placement: 'left', text: 'Ressy, the AI assistant, sets up the map for you from a plain-English question: boundary, metric, period, filters and areas. Included with a free account.' },
+    { sel: '#chat-fab', title: 'Ask Ressy', icon: '🐶', placement: 'left', text: 'Ressy, the AI assistant, sets up the map for you from a plain-English question: boundary, metric, period, every filter, the color scale (range, reverse, hide areas outside it) and the areas. Included with a free account.' },
     // Report cards. With a report open the tour points at each button;
     // otherwise one step sums them up (see tourSteps()).
     { when: 'no-report', title: 'Arrange the report cards', icon: '🧩', placement: 'center', text: 'Every report card can be moved and resized: drag its ⠿ handle to a new place, press ⤢ to expand it to the full width and height, press the pin to float it as a box on the map (up to 3), or click its title to fold it. Your layout is remembered in this browser, and Reset layout puts it back. Open a report and press Tour again to see each button.' },
