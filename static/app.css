@@ -984,16 +984,10 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
 .search-hit { flex-direction: column; align-items: flex-start; gap: .1rem; text-align: left; }
 .search-hit small { color: var(--fg-muted); font-size: 10.5px; font-weight: 400; }
 
-/* Year Built by decade: one bar per decade. */
-.yb-decades { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; }
-.yb-bars { display: flex; flex-direction: column; gap: .12rem; }
-.yb-decades .yb-row { grid-template-columns: 6.2em 1fr 4.4em 3.4em; padding: .2rem .4rem; }
-.yb-decades .yb-name { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.yb-track { height: .7rem; border-radius: 9999px; background: rgb(var(--ink) / .06); overflow: hidden; }
-.yb-bar { display: block; height: 100%; border-radius: 9999px; background: linear-gradient(90deg, #2c7be5, #00d4ff); }
-.yb-bar.top { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
-.yb-decades .yb-row:hover .yb-bar, .yb-decades .yb-row.active .yb-bar { filter: brightness(1.2); }
-.yb-decades .yb-n { font-variant-numeric: tabular-nums; text-align: right; }
+/* Year Built pie: 12 decades, so the legend is compact and the numbers line up. */
+.yb-side .yb-row { padding: .16rem .45rem; font-size: 11.5px; }
+.yb-side .yb-name { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.yb-side .yb-n { font-variant-numeric: tabular-nums; text-align: right; min-width: 3.6em; }
 
 /* Scale range: "Hide areas outside the range". */
 .scale-clip { margin-top: .6rem; font-size: 11.5px; }
