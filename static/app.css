@@ -538,6 +538,55 @@ html[data-theme="day"] .chat-panel { background: rgba(255,255,255,.97); box-shad
   color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .chat-form button:disabled { opacity: .5; cursor: not-allowed; }
+.fab-lbl, .chat-map { display: none; }
+.chat-inline {
+  display: block; margin-top: .5rem; padding: .4rem .7rem; border-radius: .6rem; font: inherit; font-weight: 700;
+  background: #2563eb; color: #fff; border: none; cursor: pointer;
+}
+
+/* ── phones: Ressy first ──────────────────────────────────────────────────
+   Working the map with a finger is hard, so on phones Ressy opens full
+   screen; the map and the reports are where its answers land. */
+@media (max-width: 639px) {
+  html.chat-full, html.chat-full body { overflow: hidden; }
+  .chat-panel {
+    top: var(--vvt, 0); left: 0; right: 0; bottom: auto; width: auto; max-width: none;
+    height: var(--vvh, 100dvh); max-height: none; border: none; border-radius: 0; box-shadow: none;
+  }
+  html[data-theme="day"] .chat-panel { box-shadow: none; }
+  .chat-head { padding: calc(.7rem + env(safe-area-inset-top)) 1rem .7rem; }
+  .chat-avatar { width: 2.5rem; height: 2.5rem; }
+  .chat-titles b { font-size: 1.05rem; }
+  .chat-titles small { font-size: .78rem; }
+  .chat-close { display: none; }
+  .chat-map {
+    display: inline-flex; align-items: center; gap: .4rem; padding: .5rem .85rem; border-radius: 9999px;
+    background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); color: #fff;
+    font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer;
+  }
+  .chat-messages { padding: 1rem; gap: .7rem; }
+  .chat-msg { max-width: 88%; font-size: 1rem; line-height: 1.5; padding: .7rem .9rem; }
+  .chat-options { gap: .5rem; padding: 0 1rem .75rem; }
+  .chat-options button { font-size: .95rem; padding: .6rem .9rem; }
+  .chat-form { padding: .75rem .75rem calc(.75rem + env(safe-area-inset-bottom)); gap: .5rem; }
+  /* 16px or more, or iOS zooms the page when the box is tapped. */
+  .chat-form input { font-size: 16px; padding: .75rem .9rem; border-radius: .8rem; }
+  .chat-form button { width: 3rem; height: 3rem; border-radius: .8rem; }
+  .chat-inline { font-size: .95rem; padding: .6rem .9rem; }
+  /* Put away, Ressy is a pill at the bottom of the screen. */
+  .chat-fab {
+    left: 50%; right: auto; transform: translateX(-50%); bottom: calc(1rem + env(safe-area-inset-bottom));
+    width: auto; height: 3.25rem; padding: .3rem 1.2rem .3rem .3rem; gap: .6rem; border-radius: 9999px;
+    background: linear-gradient(to right, #2563eb, #4f46e5); color: #fff; font-weight: 800; font-size: 1rem;
+  }
+  .chat-fab:hover { transform: translateX(-50%); }
+  .chat-fab img { width: 2.65rem; height: 2.65rem; }
+  .fab-lbl { display: inline; }
+  .main-inner { padding-bottom: 5.5rem; }
+  /* Reports: the actions wrap; dragging, resizing and pinning cards is for big screens. */
+  .report-actions { flex-wrap: wrap; gap: .6rem 1rem; }
+  .card-tools, #report-layout-reset { display: none !important; }
+}
 
 /* ── report ─────────────────────────────────────────────────────────────── */
 .report { margin-top: 1.5rem; scroll-margin-top: 1.5rem; }

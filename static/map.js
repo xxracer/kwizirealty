@@ -3131,7 +3131,11 @@
   window.addEventListener('resize', () => { clearTimeout(window.__prosFit); window.__prosFit = setTimeout(fitMapToSponsors, 150); });
 
   // ── Ressy AI chat ──────────────────────────────────────────────────────────
-  const chatState = { messages: [], busy: false, started: false };
+  // On phones the map is hard to work with, so Ressy is the main screen: it
+  // opens full screen, and the map and the reports are where its answers land.
+  const chatState = { messages: [], busy: false, started: false, userClosed: false };
+  const phoneMQ = window.matchMedia('(max-width: 639px)');
+  const isPhone = () => phoneMQ.matches;
 
   function chatBubble(role, text) {
     const el = document.createElement('div');
@@ -3148,6 +3152,7 @@
     host.hidden = false;
     host.innerHTML = options.map((o) => `<button data-opt="${String(o).replace(/"/g, '&quot;')}">${o}</button>`).join('');
     host.querySelectorAll('[data-opt]').forEach((b) => b.addEventListener('click', () => {
+      if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
       const value = b.dataset.opt;
       host.hidden = true;
       host.innerHTML = '';
@@ -3168,6 +3173,7 @@
       selectedNames: selectedLabels(),
       filters: state.applied,
       stats: { count },
+      device: isPhone() ? 'phone' : 'desktop',
       scale: (() => {
         const { lo, hi } = scaleValues();
         return { auto: !!state.autoScale, min: lo, max: hi, dataMin: state.vmin, dataMax: state.vmax,
@@ -3177,8 +3183,12 @@
     };
   }
 
+  /** Apply Ressy's actions. Returns what changed: 'report', 'map' or ''. */
   async function applyChatActions(actions) {
+    let shown = '';
+    const mapChanged = () => { if (!shown) shown = 'map'; };
     for (const a of actions || []) {
+      if (a.type !== 'ask' && a.type !== 'select_areas' && a.type !== 'report_visible') mapChanged();
       if (a.type === 'set_boundary' && a.boundary !== GUEST_BOUNDARY && !isMember()) {
         openRegister('Other boundaries are available with a free account.');
       } else if (a.type === 'set_boundary' && a.boundary !== 'areas' && B.boundaries.some((b) => b.key === a.boundary)) {
@@ -3222,22 +3232,41 @@
           window.__rd.select(idx);
           const c = state.centroids[idx[0]];
           if (c) state.map.flyTo({ center: c, zoom: 12 });
+          mapChanged();
         }
-        if (a.report) await openReport();
+        if (a.report && await openReport()) shown = 'report';
       } else if (a.type === 'report_visible') {
         // Ressy: a report on every area the map shows now (its range,
         // confidence level and filters were set by the actions before).
         selectAllVisible();
-        await openReport();
+        if (await openReport()) shown = 'report';
       } else if (a.type === 'ask') {
         chatOptions(a.options || [], a.multi);
       }
     }
+    return shown;
+  }
+
+  /** Phone: a button under Ressy's reply that shows the changed map. */
+  function chatShowMapButton(bubble) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chat-inline';
+    b.textContent = 'Show on the map →';
+    b.addEventListener('click', () => {
+      chatState.userClosed = true;
+      state.openChat(false);
+      $('.map-card').scrollIntoView({ block: 'start' });
+    });
+    bubble.appendChild(b);
   }
 
   async function chatSend(text) {
     const value = String(text || '').trim();
     if (!value || chatState.busy) return;
+    // Guests can open Ressy (on phones it is the first screen), but chatting
+    // needs a free account. Keep what they typed for after they sign in.
+    if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
     chatState.messages.push({ role: 'user', content: value });
     chatBubble('user', value);
     chatOptions([], false);
@@ -3260,8 +3289,16 @@
       }
       const reply = data.reply || '…';
       chatState.messages.push({ role: 'assistant', content: reply });
-      chatBubble('bot', reply);
-      await applyChatActions(data.actions || []);
+      const bubble = chatBubble('bot', reply);
+      const shown = await applyChatActions(data.actions || []);
+      if (isPhone() && shown === 'report') {
+        // The report is the answer: step aside so it shows (the pill brings Ressy back).
+        state.openChat(false);
+        $('#report').scrollIntoView({ block: 'start' });
+      } else if (isPhone() && shown === 'map') {
+        chatShowMapButton(bubble);
+        $('#chat-messages').scrollTop = $('#chat-messages').scrollHeight;
+      }
     } catch (err) {
       typing.remove();
       chatBubble('bot', 'I could not reach the server. Please try again.');
@@ -3269,7 +3306,8 @@
     } finally {
       chatState.busy = false;
       $('#chat-send').disabled = false;
-      $('#chat-input').focus();
+      // On a phone, refocusing would pop the keyboard over the answer.
+      if (!isPhone()) $('#chat-input').focus();
     }
   }
 
@@ -3277,27 +3315,55 @@
     const open = (v) => {
       $('#chat-panel').hidden = !v;
       $('#chat-fab').hidden = v;
+      document.documentElement.classList.toggle('chat-full', v && isPhone());
       if (v && !chatState.started) {
         chatState.started = true;
-        const hello = 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any area, or try a suggestion:';
+        const hello = isPhone()
+          ? 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any Houston area, ZIP code or address, and I’ll bring up the numbers or a full report. Try:'
+          : 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any area, or try a suggestion:';
         chatState.messages.push({ role: 'assistant', content: hello });
         chatBubble('bot', hello);
         chatOptions(['Report for Katy', '4+ beds under $500k', 'Show rental prices', 'Compare Sugar Land and Cypress'], false);
       }
-      if (v) setTimeout(() => $('#chat-input').focus(), 50);
+      // A phone keyboard would cover the suggestions: let them tap the box first.
+      if (v && !isPhone()) setTimeout(() => $('#chat-input').focus(), 50);
     };
-    // Ressy is for registered members (signed in, email verified).
+    state.openChat = open;
+    // Chatting is for registered members (signed in, email verified). On a
+    // phone guests still see Ressy first; sending asks them to sign up.
     $('#chat-fab').addEventListener('click', () => {
-      if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
+      if (!isMember() && !isPhone()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
+      chatState.userClosed = false;
       open(true);
     });
-    $('#chat-close').addEventListener('click', () => open(false));
-    // Signing out closes Ressy and forgets the conversation.
+    const close = () => { chatState.userClosed = true; open(false); };
+    $('#chat-close').addEventListener('click', close);
+    $('#chat-map').addEventListener('click', close);
+    // Signing out forgets the conversation. On a phone Ressy stays the main
+    // screen (unless they had put it away); elsewhere it closes.
     state.resetChat = () => {
-      open(false);
       chatState.messages = []; chatState.started = false;
       $('#chat-messages').textContent = ''; chatOptions([], false);
+      open(isPhone() && !chatState.userClosed);
     };
+    // iOS keeps fixed elements full height under the keyboard: size the
+    // full-screen chat to the part of the screen that is visible.
+    const vv = window.visualViewport;
+    if (vv) {
+      const fit = () => {
+        const panel = $('#chat-panel');
+        panel.style.setProperty('--vvh', `${vv.height}px`);
+        panel.style.setProperty('--vvt', `${vv.offsetTop}px`);
+        $('#chat-messages').scrollTop = $('#chat-messages').scrollHeight;
+      };
+      vv.addEventListener('resize', fit);
+      vv.addEventListener('scroll', fit);
+      fit();
+    }
+    phoneMQ.addEventListener('change', () => {
+      document.documentElement.classList.toggle('chat-full', !$('#chat-panel').hidden && isPhone());
+    });
+    if (isPhone()) open(true);
     $('#chat-form').addEventListener('submit', (e) => {
       e.preventDefault();
       chatSend($('#chat-input').value);
