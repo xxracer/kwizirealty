@@ -2702,7 +2702,15 @@
       let data;
       try { data = await api('/api/search', params); } catch (err) { data = { results: [], message: 'Search failed. Please try again.' }; }
       if (my !== seq) return;            // a newer search is on its way
-      const rows = (data.results || []).slice(0, 12).map((r) =>
+      const groups = data.groups || [];
+      // Go / Enter on a full ZIP code: select every area inside it right away.
+      const exactZip = groups.find((g) => g.zip === term.replace(/\D/g, ''));
+      if (lookup && exactZip) { selectGroup(exactZip); host.innerHTML = ''; return; }
+      const groupRows = groups.map((g, i) =>
+        `<button class="reset-btn search-hit search-group" style="justify-content:flex-start" data-group="${i}">` +
+        `<span>${escapeHtml(g.label)}</span><small>Select all</small></button>`
+      ).join('');
+      const rows = groupRows + (data.results || []).slice(0, 12).map((r) =>
         `<button class="reset-btn search-hit" style="justify-content:flex-start" data-pid="${Number(r.poly_id)}">` +
         `<span>${escapeHtml(r.label)}</span>${r.address ? `<small>📍 ${escapeHtml(r.address)}</small>` : ''}</button>`
       ).join('');
@@ -2722,6 +2730,21 @@
         }
         host.innerHTML = '';
       }));
+      host.querySelectorAll('[data-group]').forEach((b) => b.addEventListener('click', () => {
+        selectGroup(groups[Number(b.dataset.group)]);
+        host.innerHTML = '';
+      }));
+    };
+    /** Select every area of a ZIP group (those hidden by the Scale Range are skipped) and frame them. */
+    const selectGroup = (g) => {
+      const ids = (g.poly_ids || []).map(Number).filter((pid) => state.features[pid] && !isHiddenArea(pid));
+      if (!ids.length) { toast('Those areas are hidden by the Scale Range filter (outside the range).'); return; }
+      state.selected = new Set(ids);
+      syncSelection();
+      const bounds = selectionBounds();
+      if (bounds) state.map.fitBounds(bounds, { padding: 60, maxZoom: 13 });
+      const skipped = (g.poly_ids || []).length - ids.length;
+      toast(`Selected ${ids.length} areas in ZIP ${g.zip}${skipped > 0 ? ` (${skipped} hidden by the Scale Range)` : ''}.`);
     };
     $('#search-input').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => run(false), 250); });
     $('#search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run(true); } });

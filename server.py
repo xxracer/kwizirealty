@@ -641,6 +641,36 @@ def _search_score(query: str, name: str) -> int:
     return score
 
 
+_GROUP_NOUN = {"subdivisions": "subdivisions", "neighborhoods": "neighborhoods", "highschools": "high school zones",
+               "middle": "middle school zones", "elementary": "elementary school zones"}
+_ZIP_TERM = re.compile(r"^(?:zip(?:\s*code)?\s*)?(\d{3,5})$", re.I)
+
+
+def _zip_groups(term: str, boundary: str, limit: int = 5) -> list[dict]:
+    """[{zip, label, poly_ids}] for a typed ZIP (3-5 digits, "zip 77494" too) when
+    the map shows another boundary: the areas lying mostly inside each ZIP."""
+    m = _ZIP_TERM.match(term.strip())
+    if not m or boundary == "zipcodes":
+        return []
+    digits = m.group(1)
+    zidx = engine.poly_index("zipcodes")
+    zips = sorted((key, pid) for pid, key in enumerate(zidx["keys"]) if key and key.startswith(digits))
+    if not zips:
+        return []
+    exact = [z for z in zips if z[0] == digits]
+    name = _GROUP_NOUN.get(boundary, BOUNDARY_BY_KEY[boundary]["name"].lower())
+    out = []
+    for key, pid in (exact or zips)[:limit]:
+        try:
+            ids = engine.areas_within(boundary, "zipcodes", [pid])
+        except Exception as exc:  # noqa: BLE001
+            print("[search] areas_within failed:", exc)
+            continue
+        if ids:
+            out.append({"zip": key, "label": f"All {len(ids)} {name} in ZIP {key}", "poly_ids": ids})
+    return out
+
+
 @app.get("/api/search")
 def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20,
                geocode: int = 0):
@@ -664,6 +694,15 @@ def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, 
         {"poly_id": poly_id, "label": pidx["labels"][poly_id]}
         for _s, _l, poly_id in scored[:limit]
     ]
+
+    # A ZIP code (or its first digits) on another boundary: offer every area
+    # of that boundary inside the ZIP as one choice, ahead of the name matches.
+    groups = _zip_groups(term, boundary)
+    if groups:
+        # Names that only share a digit ("Sec 7" for 77494) are noise next to the ZIP.
+        digits = re.sub(r"\D", "", term)
+        results = [r for r in results if digits in r["label"]]
+        return JSONResponse({"results": results, "groups": groups})
 
     # Address lookup (only when the user presses Go / Enter: geocode=1, so
     # typing does not send a request per keystroke): geocode, then return
