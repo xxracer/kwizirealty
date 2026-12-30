@@ -46,7 +46,11 @@ TOOLS = [
     },
     {
         "name": "select_map_areas",
-        "description": "Select areas on the map and optionally generate the report.",
+        "description": (
+            "Select areas on the map and optionally generate the report. By name (areas), by a street "
+            "address, or EVERY area of the map's boundary that lies inside other areas (within + "
+            "within_boundary), e.g. all subdivisions in ZIP 77494: set_map_boundary('subdivisions') first, "
+            "then within=['77494'], within_boundary='zipcodes'. Never list names from memory for that."),
         "parameters": {
             "type": "object",
             "properties": {
@@ -54,10 +58,14 @@ TOOLS = [
                     "A street address instead of area names: the area that contains it on the map is used.")},
                 "areas": {"type": "array", "items": {"type": "string"},
                           "description": "Area names as the user said them (e.g. ['Katy', 'Sugar Land'])."},
+                "within": {"type": "array", "items": {"type": "string"}, "description": (
+                    "Names of the containing areas, e.g. ['77494'] or ['Seven Lakes']: selects every area of "
+                    "the current boundary that lies (mostly) inside them.")},
+                "within_boundary": {"type": "string", "enum": [b for b in BOUNDARY_KEYS if b != "areas"],
+                                    "description": "The boundary the `within` names belong to (default zipcodes)."},
                 "generate_report": {"type": "boolean",
                                     "description": "True if the user also asked for a report/analysis."},
             },
-            "required": ["areas"],
         },
     },
     {
@@ -260,6 +268,9 @@ You answer ONLY with the internal data of this platform.
    sales in the last 90 days (Lowest confidence)", and suggest a longer period.
 5. When the user asks to highlight/find areas or asks for a report, call
    select_map_areas with generate_report=true if they asked for a report.
+5b. "All <subdivisions / schools / ...> in <ZIP / school zone / ...>": set_map_boundary to the kind
+   of area to select, then select_map_areas with within=[the containing area] and within_boundary
+   (zipcodes for a ZIP). Report the selected_count; never list or guess the names yourself.
 6. Keep answers short (2-4 sentences) and concrete.
 7. After a tool call, confirm in one sentence what you changed.
 {_PHONE_RULES if ctx.get('device') == 'phone' else ''}
@@ -302,8 +313,9 @@ def _gemini(contents: list, context: dict, tools: bool = True) -> dict:
 
 
 
-def _match_areas(boundary: str, terms: list[str], limit: int = 8) -> list[int]:
-    """poly_ids whose key or label matches one of the model's area terms."""
+def _match_areas(boundary: str, terms: list[str], per_term: int = 8, limit: int = 300) -> list[int]:
+    """poly_ids whose key or label matches one of the model's area terms:
+    every exact match, and up to `per_term` fuzzy ones for each term."""
     try:
         pidx = engine.poly_index(boundary)
     except Exception:  # noqa: BLE001
@@ -326,15 +338,17 @@ def _match_areas(boundary: str, terms: list[str], limit: int = 8) -> list[int]:
             for pid in exact:
                 if pid not in out:
                     out.append(pid)
-            if len(out) >= limit:
-                return out[:limit]
-            continue
-        for pid, key, label in candidates:
-            if t in key or key in t or (t_plain and (t_plain in label or label in t_plain)):
-                if pid not in out:
-                    out.append(pid)
-                if len(out) >= limit:
-                    return out
+        else:
+            fuzzy = 0
+            for pid, key, label in candidates:
+                if t in key or key in t or (t_plain and (t_plain in label or label in t_plain)):
+                    if pid not in out:
+                        out.append(pid)
+                        fuzzy += 1
+                    if fuzzy >= per_term:
+                        break
+        if len(out) >= limit:
+            return out[:limit]
     return out
 
 
@@ -348,6 +362,35 @@ def _area_rows(boundary: str, metric: str, filters: dict, period: str,
         rows.append({"poly_id": pid, "label": labels[pid], "value": (values.get(pid) or {}).get("value"),
                      "count": n, "confidence": _confidence(n)})
     return rows
+
+
+_WITHIN_LIST_MAX = 25   # names and rows sent back to the model; the map gets every area
+
+
+def _select_within(boundary: str, metric: str, filters: dict, period: str, args: dict) -> tuple[dict, dict | None]:
+    """Every area of the map's boundary inside the named outer areas (e.g. subdivisions in ZIP 77494)."""
+    outer_b = args.get("within_boundary") if args.get("within_boundary") in BOUNDARY_BY_KEY else "zipcodes"
+    if outer_b == "areas":
+        outer_b = "zipcodes"
+    if outer_b == boundary:
+        return {"ok": False, "error": (f"the map already shows {BOUNDARY_BY_KEY[boundary]['name']}; call "
+                                       "set_map_boundary for the areas to select (e.g. subdivisions) first")}, None
+    outer_ids = _match_areas(outer_b, args.get("within") or [])
+    if not outer_ids:
+        return {"ok": False, "error": f"no {BOUNDARY_BY_KEY[outer_b]['name']} named {args.get('within')}"}, None
+    matched = engine.areas_within(boundary, outer_b, outer_ids)
+    outer_labels = [engine.poly_index(outer_b)["labels"][p] for p in outer_ids]
+    if not matched:
+        return {"ok": False, "within": outer_labels,
+                "error": f"no {BOUNDARY_BY_KEY[boundary]['name']} lie inside {', '.join(outer_labels)}"}, None
+    stats = engine.area_stats(filters, period, matched, boundary)
+    per = _area_rows(boundary, metric, filters, period, matched)
+    per.sort(key=lambda a: -a["count"])
+    result = {"ok": True, "within": outer_labels, "selected_count": len(matched),
+              "stats": stats, "areas_with_most_sales": per[:_WITHIN_LIST_MAX],
+              "note": (f"All {len(matched)} {BOUNDARY_BY_KEY[boundary]['name']} inside are selected on the map; "
+                       "only the busiest are listed here. Give the total.")}
+    return result, {"type": "select_areas", "poly_ids": matched, "report": bool(args.get("generate_report"))}
 
 
 def _confidence(n: int) -> str:
@@ -551,6 +594,9 @@ def _execute(name: str, args: dict, context: dict) -> tuple[dict, dict | None]:
         if name == "get_area_stats":
             return result, None
         return result, {"type": "select_areas", "poly_ids": matched, "report": bool(args.get("generate_report"))}
+
+    if name == "select_map_areas" and args.get("within"):
+        return _select_within(boundary, metric, filters, period, args)
 
     if name == "select_map_areas":
         matched = _match_areas(boundary, args.get("areas") or [])

@@ -1048,6 +1048,40 @@ def zips_for_selection(boundary: str, poly_ids: list[int]) -> list[str]:
     return sorted(out)
 
 
+def areas_within(boundary: str, outer_boundary: str, outer_ids: list[int], min_share: float = 0.5) -> list[int]:
+    """poly_ids of `boundary` that lie inside the given areas of `outer_boundary`
+    (e.g. every subdivision in ZIP 77494): at least `min_share` of an area's
+    surface must fall inside them, so one that only crosses the edge is left out."""
+    if boundary not in RS_BOUNDARIES or outer_boundary not in RS_BOUNDARIES or not outer_ids:
+        return []
+    otree, ogeoms, _on, ofids, _ob = _get_index(outer_boundary)
+    tree, geoms, _names, fids, _bases = _get_index(boundary)
+    if otree is None or tree is None:
+        return []
+    by_id = dict(zip(ofids, ogeoms))
+    outer = [by_id[int(p)] for p in outer_ids if int(p) in by_id]
+    if not outer:
+        return []
+    from shapely.ops import unary_union
+
+    try:
+        region = unary_union(outer)
+    except Exception:  # noqa: BLE001 - invalid geometry: repair it
+        region = unary_union([g.buffer(0) for g in outer])
+    found = []
+    for i in tree.query(region):
+        geom = geoms[i]
+        if geom.area <= 0:
+            continue
+        try:
+            share = region.intersection(geom).area / geom.area
+        except Exception:  # noqa: BLE001 - invalid geometry: skip it
+            continue
+        if share >= min_share:
+            found.append(int(fids[i]))
+    return sorted(set(found))
+
+
 def assign_points(boundary: str, lats: list, lngs: list) -> list[int | None]:
     """Assign each point to a poly_id (smallest containing polygon wins)."""
     tree, geoms, _names, fids, _bases = _get_index(boundary)

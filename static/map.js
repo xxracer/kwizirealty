@@ -3487,8 +3487,11 @@
         const idx = (a.poly_ids || []).map(Number).filter((pid) => state.features[pid]);
         if (idx.length) {
           window.__rd.select(idx);
+          // Frame every selected area (e.g. all the subdivisions of a ZIP), not just the first.
+          const bounds = idx.length > 1 ? selectionBounds() : null;
           const c = state.centroids[idx[0]];
-          if (c) state.map.flyTo({ center: c, zoom: 12 });
+          if (bounds) state.map.fitBounds(bounds, { padding: 60, maxZoom: 13 });
+          else if (c) state.map.flyTo({ center: c, zoom: 12 });
           mapChanged();
         }
         if (a.report && await openReport()) shown = 'report';
