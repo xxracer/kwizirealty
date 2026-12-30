@@ -51,7 +51,7 @@ p { margin: 0; }
 .nav-links a:hover { color: var(--text); }
 @media (min-width: 900px) { .nav-links { display: flex; } }
 .nav-cta { display: flex; gap: .5rem; }
-@media (max-width: 420px) { .nav-cta .ghost { display: none; } }
+@media (max-width: 420px) { .nav-cta .ghost:not(.nav-contact) { display: none; } }
 
 /* ── shared section bits ─────────────────────────────────────────────────── */
 .eyebrow { display: inline-block; font-size: 12.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
@@ -170,6 +170,9 @@ figcaption b { display: block; color: #fff; font-size: 1.05rem; margin-bottom: .
 .footer-inner { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: center; justify-content: space-between; }
 .footer nav { display: flex; gap: 1.4rem; color: var(--muted); font-size: 14px; }
 .footer nav a:hover { color: var(--text); }
+/* TREC notices (22 TAC §531.20): full labels, at least 10pt. Keep them readable. */
+.footer nav.trec { width: 100%; flex-wrap: wrap; gap: .5rem 1.6rem; font-size: 14px; }
+.footer nav.trec a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .footer p { width: 100%; color: #6b7686; font-size: 13px; }
 @media (min-width: 900px) { .footer p { width: auto; } }
 

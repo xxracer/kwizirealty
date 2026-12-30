@@ -50,6 +50,8 @@
     color: var(--fg-muted); font-size: .8rem; }
   footer a { color: var(--fg-muted); margin: 0 .45rem; }
   footer a:hover { color: var(--fg-strong); }
+  footer .trec { margin-top: .6rem; font-size: 14px; }
+  footer .trec a { color: var(--fg-2); text-decoration: underline; display: inline-block; margin: .2rem .6rem; }
   @media print {
     body { background: #fff; color: #111; }
     .top, footer { display: none; }
@@ -67,12 +69,14 @@
 <header class="top">
   <a class="home" href="/"><img src="/static/red-dogs-logo-64.webp" alt="" width="32" height="32"/><b>RESDOGS - Houston</b></a>
   <span class="sp"></span>
+  <a class="btn ghost sm" href="/contact">Contact Us</a>
   <a class="btn ghost sm" href="/map">Open the map</a>
 </header>
 <main>{% block content %}{% endblock %}</main>
 <footer>
   &copy; <span id="yr"></span> Kwizi Rent LLC dba Kwizi Realty, LLC &middot;
   <a href="/terms">Terms and Conditions</a><a href="/privacy">Privacy Policy</a><a href="/contact">Contact Us</a>
+  <div class="trec"><a href="/iabs" target="_blank" rel="noopener">Texas Real Estate Commission Information About Brokerage Services</a><a href="/consumer-protection-notice" target="_blank" rel="noopener">Texas Real Estate Commission Consumer Protection Notice</a></div>
 </footer>
 <script>document.getElementById('yr').textContent = new Date().getFullYear();</script>
 {% block script %}{% endblock %}
