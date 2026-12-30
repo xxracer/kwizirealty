@@ -415,12 +415,40 @@ def api_tiles(name: str, request: Request):
 
 # ── report ───────────────────────────────────────────────────────────────────
 
-def _health_days(q) -> int:
+def _window_days(q, name: str, allowed=None, default=None) -> int:
+    """A card's window: N days (30/60/90/180, or 90/180/365 for the long
+    cards), or 0 = the report's whole Time Period ("period")."""
+    allowed = allowed or engine.CARD_WINDOW_DAYS
+    default = default or engine.DEFAULT_CARD_WINDOW_DAYS
+    raw = str(q.get(name) or "").strip().lower()
+    if raw == "period":
+        return 0
     try:
-        days = int(q.get("healthDays") or engine.DEFAULT_MARKET_HEALTH_DAYS)
+        days = int(raw or default)
     except (TypeError, ValueError):
-        days = engine.DEFAULT_MARKET_HEALTH_DAYS
-    return days if days in engine.MARKET_HEALTH_DAYS else engine.DEFAULT_MARKET_HEALTH_DAYS
+        days = default
+    return days if days in allowed else default
+
+
+def _long_days(q, name: str) -> int:
+    return _window_days(q, name, engine.LONG_WINDOW_DAYS, engine.DEFAULT_LONG_WINDOW_DAYS)
+
+
+def _with_window(result: dict, days: int, period: str) -> dict:
+    """A card's result labelled with its window (a copy: results are cached)."""
+    start, end = engine.window_dates(days, period)
+    return {**(result or {}), "window": days or "period",
+            "start": start.strftime("%Y-%m-%d"), "end": end.strftime("%Y-%m-%d")}
+
+
+def _health_days(q) -> int:
+    return _window_days(q, "healthDays")
+
+
+def _sales_window(stats: dict, days: int, period: str) -> dict:
+    """Sales · Tax · Rent card: its Sold / Rented / Tax figures, labelled with their window."""
+    start, end = engine.window_dates(days, period)
+    return {**stats, "window": days or "period", "start": start.strftime("%Y-%m-%d"), "end": end.strftime("%Y-%m-%d")}
 
 
 @app.get("/api/market-health")
@@ -428,6 +456,7 @@ def api_market_health(
     request: Request,
     boundary: str = DEFAULT_BOUNDARY,
     metric: str = DEFAULT_METRIC,
+    period: str = DEFAULT_PERIOD,
 ):
     """Just the Market Health card (its own period selector refreshes only it)."""
     q = request.query_params
@@ -437,7 +466,47 @@ def api_market_health(
     poly_ids = _report_selection(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse({"marketHealth": engine.market_health(
-        filters, boundary, selection, metric, _health_days(q))})
+        filters, boundary, selection, metric, _health_days(q), period=period)})
+
+
+@app.get("/api/report-card")
+def api_report_card(
+    request: Request,
+    card: str = "",
+    boundary: str = DEFAULT_BOUNDARY,
+    period: str = DEFAULT_PERIOD,
+):
+    """One report card over its own window (its Period dropdown): card=yield or deals."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = _allowed_boundary(request, boundary)
+    poly_ids = _report_selection(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    days = _long_days(q, "days")
+    if card == "yield":
+        out = engine.investor_yield(filters, period, boundary, selection, days or None)
+    elif card == "deals":
+        out = engine.deal_finder(filters, period, boundary, selection, 10, days or None)
+    else:
+        raise HTTPException(status_code=400, detail="unknown card")
+    return JSONResponse({"card": card, "data": _with_window(out, days, period)})
+
+
+@app.get("/api/sales-tax-rent")
+def api_sales_tax_rent(
+    request: Request,
+    boundary: str = DEFAULT_BOUNDARY,
+    period: str = DEFAULT_PERIOD,
+):
+    """Just the Sold / Rented / Tax figures of the Sales · Tax · Rent card (its own window selector)."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = _allowed_boundary(request, boundary)
+    poly_ids = _report_selection(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    days = _window_days(q, "stpDays")
+    stats = engine.area_stats(filters, period, selection, boundary, days=days or None)
+    return JSONResponse({"salesWindow": _sales_window(stats, days, period)})
 
 
 @app.get("/api/forecast")
@@ -553,13 +622,19 @@ def api_report(
         f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
         # Listings on the market now (no period: they are today's listings).
         f_current = pool.submit(engine.current_stats, filters, boundary, selection)
-        f_yield = pool.submit(engine.investor_yield, filters, period, boundary, selection)
-        f_deals = pool.submit(engine.deal_finder, filters, period, boundary, selection)
+        # Rental Yield and Deal Finder: their own window (default the last 12 months).
+        yield_days, deal_days = _long_days(q, "yieldDays"), _long_days(q, "dealDays")
+        f_yield = pool.submit(engine.investor_yield, filters, period, boundary, selection, yield_days or None)
+        f_deals = pool.submit(engine.deal_finder, filters, period, boundary, selection, 10, deal_days or None)
         f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
         # Market Health has its own window (last N days, as in Real_Stat),
         # independent of the report's period.
         f_health = pool.submit(engine.market_health, filters, boundary, selection, metric,
-                               _health_days(q))
+                               _health_days(q), period)
+        # Sales · Tax · Rent: Sold / Rented / Tax over the card's own window
+        # (default the last 90 days); "period" reuses the report's stats.
+        stp_days = _window_days(q, "stpDays")
+        f_window = pool.submit(engine.area_stats, filters, period, selection, boundary, stp_days) if stp_days else None
         # The forecast always uses the FULL uploaded history (a 5-year trend
         # cannot be fitted on a single month), and the grouped bars show every
         # month of every uploaded year.
@@ -571,6 +646,7 @@ def api_report(
         deals = f_deals.result()
         years = f_years.result()
         health = f_health.result()
+        window_stats = f_window.result() if f_window else stats
         series_all = f_series_all.result()
         monthly = f_monthly.result()
 
@@ -586,9 +662,10 @@ def api_report(
 
     return JSONResponse({
         "stats": stats,
+        "salesWindow": _sales_window(window_stats, stp_days, period),
         "current": current,
-        "rentalYield": rental_yield,
-        "deals": deals,
+        "rentalYield": _with_window(rental_yield, yield_days, period),
+        "deals": _with_window(deals, deal_days, period),
         "marketHealth": health,
         "forecast": engine.build_forecast(series_all),
         "monthly": monthly,
@@ -641,6 +718,36 @@ def _search_score(query: str, name: str) -> int:
     return score
 
 
+_GROUP_NOUN = {"subdivisions": "subdivisions", "neighborhoods": "neighborhoods", "highschools": "high school zones",
+               "middle": "middle school zones", "elementary": "elementary school zones"}
+_ZIP_TERM = re.compile(r"^(?:zip(?:\s*code)?\s*)?(\d{3,5})$", re.I)
+
+
+def _zip_groups(term: str, boundary: str, limit: int = 5) -> list[dict]:
+    """[{zip, label, poly_ids}] for a typed ZIP (3-5 digits, "zip 77494" too) when
+    the map shows another boundary: the areas lying mostly inside each ZIP."""
+    m = _ZIP_TERM.match(term.strip())
+    if not m or boundary == "zipcodes":
+        return []
+    digits = m.group(1)
+    zidx = engine.poly_index("zipcodes")
+    zips = sorted((key, pid) for pid, key in enumerate(zidx["keys"]) if key and key.startswith(digits))
+    if not zips:
+        return []
+    exact = [z for z in zips if z[0] == digits]
+    name = _GROUP_NOUN.get(boundary, BOUNDARY_BY_KEY[boundary]["name"].lower())
+    out = []
+    for key, pid in (exact or zips)[:limit]:
+        try:
+            ids = engine.areas_within(boundary, "zipcodes", [pid])
+        except Exception as exc:  # noqa: BLE001
+            print("[search] areas_within failed:", exc)
+            continue
+        if ids:
+            out.append({"zip": key, "label": f"All {len(ids)} {name} in ZIP {key}", "poly_ids": ids})
+    return out
+
+
 @app.get("/api/search")
 def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, limit: int = 20,
                geocode: int = 0):
@@ -664,6 +771,15 @@ def api_search(request: Request, q: str = "", boundary: str = DEFAULT_BOUNDARY, 
         {"poly_id": poly_id, "label": pidx["labels"][poly_id]}
         for _s, _l, poly_id in scored[:limit]
     ]
+
+    # A ZIP code (or its first digits) on another boundary: offer every area
+    # of that boundary inside the ZIP as one choice, ahead of the name matches.
+    groups = _zip_groups(term, boundary)
+    if groups:
+        # Names that only share a digit ("Sec 7" for 77494) are noise next to the ZIP.
+        digits = re.sub(r"\D", "", term)
+        results = [r for r in results if digits in r["label"]]
+        return JSONResponse({"results": results, "groups": groups})
 
     # Address lookup (only when the user presses Go / Enter: geocode=1, so
     # typing does not send a request per keystroke): geocode, then return

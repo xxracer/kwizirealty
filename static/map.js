@@ -30,6 +30,9 @@
     draft: JSON.parse(JSON.stringify(B.defaultFilters)),
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
     healthDays: 90,
+    stpDays: 90,            // Sales · Tax · Rent's own window (or 'period')
+    yieldDays: 365,         // Rental Yield & Cash Flow's own window
+    dealDays: 365,          // Deal Finder's benchmark window
     tsGrain: '',                 // Time Series grain ('' = the period's default)              // Market Health window (Real_Stat default)
     scaleOn: true,               // colour by value by default (solid blue said little)
     autoScale: true,
@@ -811,6 +814,9 @@
     params.set('metric', state.metric);
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
+    params.set('stpDays', String(state.stpDays));
+    params.set('yieldDays', String(state.yieldDays));
+    params.set('dealDays', String(state.dealDays));
     let data;
     try {
       data = await api('/api/report', params, { timeout: REPORT_TIMEOUT_MS });
@@ -821,7 +827,9 @@
     }
     state.lastReportData = data;                     // the PDF cover's key numbers
     renderMarketHealth(data.marketHealth);
-    renderSalesTaxRent(data.stats, data.current);
+    state.lastCurrent = data.current;
+    state.lastSalesWindow = data.salesWindow || data.stats;
+    renderSalesTaxRent(state.lastSalesWindow, data.current);
     loadMarketOverview();
     state.lastYield = data.rentalYield; renderRentalYield();
     state.lastDeals = data.deals; renderDeals();
@@ -851,15 +859,66 @@
   }
 
   /** Market Health — Real_Stat's model: last N days (30/60/90/180) before
-   *  the last close date, whatever the report's period; sale or rental model
-   *  by the metric on the map. */
-  const HEALTH_DAYS = [30, 60, 90, 180];
+   *  the last close date, or the report's whole Time Period; sale or rental
+   *  model by the metric on the map. Sales · Tax · Rent has the same choice. */
+  const CARD_WINDOWS = [30, 60, 90, 180, 'period'];
+  // Rental Yield and Deal Finder need more sales for their medians.
+  const LONG_WINDOWS = [90, 180, 365, 'period'];
+  const HEALTH_DAYS = CARD_WINDOWS;
+  const normWindow = (v) => (v === 'period' ? 'period' : Number(v));
+  const windowLabel = (w) => (w === 'period' ? 'Whole close period' : w === 365 ? 'Last 12 months' : `Last ${w} days`);
+  const WINDOW_KINDS = {
+    health: { key: 'healthDays', attr: 'data-health-days', name: 'Market Health', opts: CARD_WINDOWS },
+    stp: { key: 'stpDays', attr: 'data-stp-days', name: 'Sales · Tax · Rent', opts: CARD_WINDOWS },
+    yield: { key: 'yieldDays', attr: 'data-card-days="yield"', name: 'Rental Yield', opts: LONG_WINDOWS },
+    deals: { key: 'dealDays', attr: 'data-card-days="deals"', name: 'Deal Finder', opts: LONG_WINDOWS },
+  };
+  const fmtIsoDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
-  function healthDaysSelect() {
+  /** The Period dropdown of a card with its own window ('health' or 'stp'). */
+  function windowSelect(kind) {
+    const k = WINDOW_KINDS[kind];
+    const cur = state[k.key];
     return `<label class="health-days">Period
-      <select data-health-days aria-label="Market Health period">
-        ${HEALTH_DAYS.map((d) => `<option value="${d}"${d === state.healthDays ? ' selected' : ''}>Last ${d} days</option>`).join('')}
+      <select ${k.attr} aria-label="${k.name} period">
+        ${k.opts.map((d) => `<option value="${d}"${d === cur ? ' selected' : ''}>${windowLabel(d)}</option>`).join('')}
       </select></label>`;
+  }
+
+  /** The dropdown and the dates line of a card with its own window. */
+  function windowHead(kind, d, what) {
+    const w = d && d.window != null ? d.window : state[WINDOW_KINDS[kind].key];
+    const span = d && d.start && d.end ? `${fmtIsoDay(d.start)} – ${fmtIsoDay(d.end)}` : periodLabel(state.period);
+    return `${windowSelect(kind)}<div class="health-sub" title="${escapeHtml(windowTitle(w))}">${what} · ${escapeHtml(span)}</div>`;
+  }
+
+  /** Rental Yield / Deal Finder: changing the Period refreshes only that card. */
+  async function setCardDays(card, days) {
+    const k = WINDOW_KINDS[card];
+    const d = normWindow(days);
+    if (!k || !k.opts.includes(d) || d === state[k.key]) return;
+    state[k.key] = d;
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('selected', selectedIds().join('|'));
+    params.set('card', card);
+    params.set('days', String(d));
+    try {
+      const res = await api('/api/report-card', params, { timeout: REPORT_TIMEOUT_MS });
+      if (card === 'yield') { state.lastYield = res.data; renderRentalYield(); }
+      else { state.lastDeals = res.data; renderDeals(); }
+      refreshMapWindows();
+    } catch (err) {
+      toast(`Could not update ${k.name}.`);
+    }
+  }
+  function healthDaysSelect() { return windowSelect('health'); }
+
+  /** "Sep 2, 2026 – Dec 1, 2026" plus a hint on what the window is. */
+  function windowTitle(w) {
+    return w === 'period'
+      ? `The report's Time Period (${periodLabel(state.period)}).`
+      : `The last ${w} days before the latest close date, whatever the report's Time Period.`;
   }
 
   function renderMarketHealth(h) {
@@ -882,7 +941,7 @@
     ].filter((r2) => r2[1] !== null);
     $('#market-health').innerHTML = `
       ${healthDaysSelect()}
-      <div class="health-sub" title="Always the last ${h.days} days before the latest close date, regardless of the report's Time Period.">
+      <div class="health-sub" title="${escapeHtml(windowTitle(h.window === 'period' ? 'period' : h.days))}">
         ${rental ? 'Rental' : 'Sale'} market · ${fmtDay(h.start)} – ${fmtDay(h.end)}
       </div>
       <div class="gauge-wrap">
@@ -902,7 +961,7 @@
 
   /** Changing the Market Health period refreshes only that card. */
   async function setHealthDays(days) {
-    const d = Number(days);
+    const d = normWindow(days);
     if (!HEALTH_DAYS.includes(d) || d === state.healthDays) return;
     state.healthDays = d;
     const params = filterQuery();
@@ -916,6 +975,26 @@
       refreshMapWindows();
     } catch (err) {
       toast('Could not update Market Health.');
+    }
+  }
+
+  /** Changing the Sales · Tax · Rent period refreshes only that card (its
+   *  listings on the market now do not depend on it). */
+  async function setStpDays(days) {
+    const d = normWindow(days);
+    if (!CARD_WINDOWS.includes(d) || d === state.stpDays) return;
+    state.stpDays = d;
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('selected', selectedIds().join('|'));
+    params.set('stpDays', String(d));
+    try {
+      const data = await api('/api/sales-tax-rent', params, { timeout: REPORT_TIMEOUT_MS });
+      state.lastSalesWindow = data.salesWindow;
+      renderSalesTaxRent(data.salesWindow, state.lastCurrent);
+      refreshMapWindows();
+    } catch (err) {
+      toast('Could not update Sales · Tax · Rent.');
     }
   }
 
@@ -986,11 +1065,15 @@
           ${row('Annualized Rent', `${money((cr.medianRent || 0) * 12)}/yr`)}
           ${row('Listings', compact(cr.count))}
         </div>`);
+    const w = s && s.window != null ? s.window : 'period';
+    const span = s && s.start && s.end ? `${fmtIsoDay(s.start)} – ${fmtIsoDay(s.end)}` : periodLabel(state.period);
     $('#sales-tax-rent').innerHTML = `
+      ${windowSelect('stp')}
+      <div class="health-sub" title="${escapeHtml(windowTitle(w))}">Sold, Rented and Tax · ${escapeHtml(span)}</div>
       <div class="report-grid stp-grid">
         ${sales}${forSale}${rent}${forRent}${tax}
       </div>
-      <div class="footnote">Sold and Rented: closings in the selected Time Period. For Sale and For Rent: listings on the market now (list prices, same filters, any period). Rented values are real lease medians, never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
+      <div class="footnote">Sold, Rented and Tax: closings in the Period chosen above (${escapeHtml(windowLabel(w).toLowerCase())}). For Sale and For Rent: listings on the market now (list prices, same filters, any period). Rented values are real lease medians, never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
     // Clicking a panel only enlarges it, for reading; it changes nothing else
     // (it used to recolour the map, which re-ran every other card).
     const host = $('#sales-tax-rent');
@@ -1499,8 +1582,9 @@
     const host = $('#rental-yield');
     if (!host) return;
     const d = state.lastYield;
+    const head = windowHead('yield', d, 'Sales and rentals');
     if (!d || d.status !== 'ok') {
-      host.innerHTML = '<div class="empty-state">Not enough sales and rentals in this selection to estimate a yield.</div>';
+      host.innerHTML = `${head}<div class="empty-state">Not enough sales and rentals in this period to estimate a yield. Try a longer Period.</div>`;
       return;
     }
     const groups = d.groups;
@@ -1560,8 +1644,8 @@
           <td>${k ? pct(k.gross) : '—'}</td><td>${k ? pct(k.net) : '—'}</td>
           <td style="${k ? tone(k.cf) : ''}">${k ? `${k.cf < 0 ? '−' : '+'}${m(Math.abs(k.cf))}` : '—'}</td></tr>`;
       }).join('')}</tbody></table>`;
-    host.innerHTML = `${seg}${body}${table}
-      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
+    host.innerHTML = `${head}${seg}${body}${table}
+      <div class="footnote">Median sale price and median rent of homes sold and leased in the Period chosen above (${escapeHtml(windowLabel(d.window != null ? d.window : state.yieldDays).toLowerCase())}), with the same filters. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
     wireRentalYield(host);
   }
 
@@ -1586,8 +1670,9 @@
     const host = $('#deal-finder');
     if (!host) return;
     const d = state.lastDeals;
+    const head = windowHead('deals', d, 'Area medians from sales');
     if (!d || d.status !== 'ok') {
-      host.innerHTML = `<div class="empty-state">${escapeHtml((d && d.message) || 'No deals found.')}</div>`;
+      host.innerHTML = `${head}<div class="empty-state">${escapeHtml((d && d.message) || 'No deals found.')}</div>`;
       return;
     }
     const noBench = d.listed - d.checked;
@@ -1600,13 +1685,13 @@
         <td class="num"><span class="deal-badge">−${(x.discount * 100).toFixed(0)}%</span></td>
         <td class="num">${x.dom != null ? `${Math.round(x.dom)}d` : '—'}${x.yearBuilt ? `<div class="deal-sub">built ${Math.round(x.yearBuilt)}</div>` : ''}</td>
       </tr>`).join('');
-    host.innerHTML = `
+    host.innerHTML = `${head}
       <div class="deal-sum"><b>${d.below.toLocaleString()}</b> of <b>${d.checked.toLocaleString()}</b> homes for sale are priced below their area's median sold $/sqft. The ${d.deals.length} furthest below:</div>
       <table class="deal-table">
         <thead><tr><th></th><th>Listing</th><th class="num">Asking</th><th class="num">$/sqft</th><th class="num">Below</th><th class="num">Listed</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <div class="footnote">Asking price per sqft vs the median sold price per sqft in the same area (current boundary, same filters, sold in the selected Time Period, at least ${d.minBench} sales). Listings more than ${Math.round(d.maxDiscount * 100)}% below are left out as likely data errors${noBench > 0 ? `; ${noBench.toLocaleString()} listings are in areas with too few sales to compare` : ''}. A low price per sqft can also mean needed repairs, a small lot or a manufactured home — check before acting. Click a listing to see it on the map.</div>`;
+      <div class="footnote">Asking price per sqft vs the median sold price per sqft in the same area (current boundary, same filters, sold in the Period chosen above, at least ${d.minBench} sales). Listings more than ${Math.round(d.maxDiscount * 100)}% below are left out as likely data errors${noBench > 0 ? `; ${noBench.toLocaleString()} listings are in areas with too few sales to compare` : ''}. A low price per sqft can also mean needed repairs, a small lot or a manufactured home — check before acting. Click a listing to see it on the map.</div>`;
     wireDeals(host);
   }
 
@@ -2311,6 +2396,16 @@
     if (host) host.addEventListener('change', (e) => {
       if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
     });
+    const stp = $('#sales-tax-rent');
+    if (stp) stp.addEventListener('change', (e) => {
+      if (e.target.matches('[data-stp-days]')) setStpDays(e.target.value);
+    });
+    ['#rental-yield', '#deal-finder'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.addEventListener('change', (e) => {
+        if (e.target.matches('[data-card-days]')) setCardDays(e.target.dataset.cardDays, e.target.value);
+      });
+    });
   }
 
   function initScale() {
@@ -2572,7 +2667,10 @@
       ['Other filters', filters.length ? filters.map(([k, v]) => `<b>${esc(k)}:</b> ${esc(v)}`).join('<br/>') : 'None (all homes that match the above)'],
       ['Color range', esc(scaleText) + (state.reverse ? ' (colors reversed)' : '')],
       ['Minimum properties', `${minCount()} per area to be colored`],
-      ['Market health window', `Last ${state.healthDays} days before the latest sale`],
+      ['Market health period', esc(state.healthDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.healthDays} days before the latest sale`)],
+      ['Sales · tax · rent period', esc(state.stpDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.stpDays} days before the latest sale`)],
+      ['Rental yield period', esc(state.yieldDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `${windowLabel(state.yieldDays)} before the latest sale`)],
+      ['Deal finder period', esc(state.dealDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `${windowLabel(state.dealDays)} of sales for the area medians`)],
       ['Records in report', esc($('#report-rows').textContent || '')],
     ];
     const tiles = pdfKeyNumbers();
@@ -2600,8 +2698,8 @@
         <h2 class="pc-h">How to read this report</h2>
         <ul>
           <li><b>Houston market overview</b> — mortgage rates and Houston-wide indicators, the same for every report.</li>
-          <li><b>Market health</b> — 0 to 100 from months of inventory, days on market, sale-to-list ratio and volume trend: low favors buyers, high favors sellers.</li>
-          <li><b>Sales · tax · rent</b> — what sold and rented in these areas in the time period, and what is listed now.</li>
+          <li><b>Market health</b> — 0 to 100 from months of inventory, days on market, sale-to-list ratio and volume trend over its own period: low favors buyers, high favors sellers.</li>
+          <li><b>Sales · tax · rent</b> — what sold and rented in these areas in the card's own period (see Report setup), and what is listed now.</li>
           <li><b>Rental yield &amp; cash flow</b> — a typical home bought at the median price and rented at the median rent.</li>
           <li><b>Deal finder</b> — homes for sale priced furthest below their area's median sold price per sq ft.</li>
           <li><b>Time series, month comparison, forecast</b> — how prices moved, and where the trend points. Forecasts are estimates.</li>
@@ -2702,7 +2800,15 @@
       let data;
       try { data = await api('/api/search', params); } catch (err) { data = { results: [], message: 'Search failed. Please try again.' }; }
       if (my !== seq) return;            // a newer search is on its way
-      const rows = (data.results || []).slice(0, 12).map((r) =>
+      const groups = data.groups || [];
+      // Go / Enter on a full ZIP code: select every area inside it right away.
+      const exactZip = groups.find((g) => g.zip === term.replace(/\D/g, ''));
+      if (lookup && exactZip) { selectGroup(exactZip); host.innerHTML = ''; return; }
+      const groupRows = groups.map((g, i) =>
+        `<button class="reset-btn search-hit search-group" style="justify-content:flex-start" data-group="${i}">` +
+        `<span>${escapeHtml(g.label)}</span><small>Select all</small></button>`
+      ).join('');
+      const rows = groupRows + (data.results || []).slice(0, 12).map((r) =>
         `<button class="reset-btn search-hit" style="justify-content:flex-start" data-pid="${Number(r.poly_id)}">` +
         `<span>${escapeHtml(r.label)}</span>${r.address ? `<small>📍 ${escapeHtml(r.address)}</small>` : ''}</button>`
       ).join('');
@@ -2722,6 +2828,21 @@
         }
         host.innerHTML = '';
       }));
+      host.querySelectorAll('[data-group]').forEach((b) => b.addEventListener('click', () => {
+        selectGroup(groups[Number(b.dataset.group)]);
+        host.innerHTML = '';
+      }));
+    };
+    /** Select every area of a ZIP group (those hidden by the Scale Range are skipped) and frame them. */
+    const selectGroup = (g) => {
+      const ids = (g.poly_ids || []).map(Number).filter((pid) => state.features[pid] && !isHiddenArea(pid));
+      if (!ids.length) { toast('Those areas are hidden by the Scale Range filter (outside the range).'); return; }
+      state.selected = new Set(ids);
+      syncSelection();
+      const bounds = selectionBounds();
+      if (bounds) state.map.fitBounds(bounds, { padding: 60, maxZoom: 13 });
+      const skipped = (g.poly_ids || []).length - ids.length;
+      toast(`Selected ${ids.length} areas in ZIP ${g.zip}${skipped > 0 ? ` (${skipped} hidden by the Scale Range)` : ''}.`);
     };
     $('#search-input').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => run(false), 250); });
     $('#search-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run(true); } });
@@ -3487,8 +3608,11 @@
         const idx = (a.poly_ids || []).map(Number).filter((pid) => state.features[pid]);
         if (idx.length) {
           window.__rd.select(idx);
+          // Frame every selected area (e.g. all the subdivisions of a ZIP), not just the first.
+          const bounds = idx.length > 1 ? selectionBounds() : null;
           const c = state.centroids[idx[0]];
-          if (c) state.map.flyTo({ center: c, zoom: 12 });
+          if (bounds) state.map.fitBounds(bounds, { padding: 60, maxZoom: 13 });
+          else if (c) state.map.flyTo({ center: c, zoom: 12 });
           mapChanged();
         }
         if (a.report && await openReport()) shown = 'report';
@@ -3757,6 +3881,8 @@
     });
     body.addEventListener('change', (e) => {
       if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
+      if (e.target.matches('[data-stp-days]')) setStpDays(e.target.value);
+      if (e.target.matches('[data-card-days]')) setCardDays(e.target.dataset.cardDays, e.target.value);
       if (e.target.matches('[data-fc-sort]')) onComparisonSort(e.target);
     });
     win.append(head, body);

@@ -333,6 +333,37 @@ def first_date():
     return _ref_date["first"]
 
 
+CARD_WINDOW_DAYS = (30, 60, 90, 180)   # the Sales · Tax · Rent / Market Health choices
+DEFAULT_CARD_WINDOW_DAYS = 90
+# Rental Yield and Deal Finder need more sales for their medians / benchmarks.
+LONG_WINDOW_DAYS = (90, 180, 365)
+DEFAULT_LONG_WINDOW_DAYS = 365
+
+
+def window_dates(days: int | None, period: str) -> tuple:
+    """(start, end) datetimes of a card window: the last `days` days up to the
+    last close date, or (days 0/None) the report's whole Time Period."""
+    ref = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
+    if days:
+        return ref - timedelta(days=int(days)), ref
+    win = period_window(period, ref)
+    if win["startTs"] is not None:
+        start = datetime.fromtimestamp(win["startTs"] / 1000, tz=timezone.utc).replace(tzinfo=None)
+        return start, ref
+    if win["datasetYearMin"] is not None:
+        y0, y1 = int(win["datasetYearMin"]), int(win["datasetYearMax"] or win["datasetYearMin"])
+        return datetime(y0, 1, 1), min(ref, datetime(y1, 12, 31))
+    return (first_date() or ref.replace(year=ref.year - 5)), ref
+
+
+def _days_sql(days: int) -> str:
+    """close_date_ts clause for the last `days` days, ending (inclusive) on the last close date."""
+    start, end = window_dates(days, "")
+    start_ms = int(start.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    end_ms = int((end + timedelta(days=1)).replace(tzinfo=timezone.utc).timestamp() * 1000) - 1
+    return f"close_date_ts >= {start_ms} AND close_date_ts <= {end_ms}"
+
+
 def _period_sql(period: str) -> str:
     """The period clause — rolling windows anchored on the last close date,
     calendar-year buckets on dataset_year."""
@@ -1048,6 +1079,40 @@ def zips_for_selection(boundary: str, poly_ids: list[int]) -> list[str]:
     return sorted(out)
 
 
+def areas_within(boundary: str, outer_boundary: str, outer_ids: list[int], min_share: float = 0.5) -> list[int]:
+    """poly_ids of `boundary` that lie inside the given areas of `outer_boundary`
+    (e.g. every subdivision in ZIP 77494): at least `min_share` of an area's
+    surface must fall inside them, so one that only crosses the edge is left out."""
+    if boundary not in RS_BOUNDARIES or outer_boundary not in RS_BOUNDARIES or not outer_ids:
+        return []
+    otree, ogeoms, _on, ofids, _ob = _get_index(outer_boundary)
+    tree, geoms, _names, fids, _bases = _get_index(boundary)
+    if otree is None or tree is None:
+        return []
+    by_id = dict(zip(ofids, ogeoms))
+    outer = [by_id[int(p)] for p in outer_ids if int(p) in by_id]
+    if not outer:
+        return []
+    from shapely.ops import unary_union
+
+    try:
+        region = unary_union(outer)
+    except Exception:  # noqa: BLE001 - invalid geometry: repair it
+        region = unary_union([g.buffer(0) for g in outer])
+    found = []
+    for i in tree.query(region):
+        geom = geoms[i]
+        if geom.area <= 0:
+            continue
+        try:
+            share = region.intersection(geom).area / geom.area
+        except Exception:  # noqa: BLE001 - invalid geometry: skip it
+            continue
+        if share >= min_share:
+            found.append(int(fids[i]))
+    return sorted(set(found))
+
+
 def assign_points(boundary: str, lats: list, lngs: list) -> list[int | None]:
     """Assign each point to a poly_id (smallest containing polygon wins)."""
     tree, geoms, _names, fids, _bases = _get_index(boundary)
@@ -1582,10 +1647,12 @@ def area_stats(
     period: str,
     selected_ids: list[int] | None = None,
     boundary: str = "subdivisions",
+    days: int | None = None,
 ) -> dict:
-    """The report's row-level stats for a selection (or everything)."""
+    """The report's row-level stats for a selection (or everything).
+    `days`: only the last N days up to the last close date, instead of `period`."""
     where, _ = _filter_sql(filters)
-    per = _period_sql(period)
+    per = _days_sql(days) if days else _period_sql(period)
     if per:
         where += f" AND {per}"
     col = _group_col(boundary)
@@ -1713,22 +1780,23 @@ def _raw_area(boundary: str, selected_ids: list[int] | None) -> str:
     return f"{col} IN ({', '.join(str(int(p)) for p in selected_ids)})"
 
 
-def _raw_dates(period: str) -> str:
-    s, e = _rs_date_window(period)
+def _raw_dates(period: str, days: int | None = None) -> str:
+    """"Close Date" clause for the Time Period, or (days) the last N days up to the latest close."""
+    s, e = window_dates(days, period) if days else _rs_date_window(period)
     return "TRUE" if s is None else f"\"Close Date\" >= '{s.date()}' AND \"Close Date\" <= '{e.date()}'"
 
 
 def investor_yield(filters: dict, period: str, boundary: str,
-                   selected_ids: list[int] | None = None) -> dict:
+                   selected_ids: list[int] | None = None, days: int | None = None) -> dict:
     """Rental Yield & Cash Flow card: median sale price, rent, tax and HOA per
     bedroom group (and for all homes) in the Time Period. The yields and the
     cash flow are computed in the browser from these and the user's inputs.
     """
-    key = _cache_key("inv-yield", filters, period, boundary, selected_ids)
+    key = _cache_key("inv-yield", filters, period, boundary, selected_ids, days)
     hit = _cache_get(key)
     if hit is not None:
         return hit
-    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
+    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period, days)
     sale_rows = fd.sql_rows(" ".join(f"""
         SELECT GROUPING({_BED_SQL}) AS tot, {_BED_SQL} AS g, count(*)::int AS n,
           median("Close Price") AS price, median("SF") AS sf,
@@ -1769,18 +1837,18 @@ def investor_yield(filters: dict, period: str, boundary: str,
 
 
 def deal_finder(filters: dict, period: str, boundary: str,
-                selected_ids: list[int] | None = None, limit: int = 10) -> dict:
+                selected_ids: list[int] | None = None, limit: int = 10, days: int | None = None) -> dict:
     """Deal Finder card: listings for sale now whose asking $/sqft is furthest
     below the median sold $/sqft of their own area (same boundary, same
     filters, sold in the Time Period)."""
-    key = _cache_key("deals", filters, period, boundary, selected_ids, limit)
+    key = _cache_key("deals", filters, period, boundary, selected_ids, limit, days)
     hit = _cache_get(key)
     if hit is not None:
         return hit
     col = _group_col(boundary)
     if not col:
         return {"status": "nodata", "message": "Deal Finder is not available for this boundary."}
-    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
+    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period, days)
     lp = '"Original List Price"'
     bench = (f'SELECT {col} AS pid, median("Close Price" / "SF") AS psf, count(*)::int AS bn FROM sales '
              f'WHERE {col} IS NOT NULL AND {area} AND {dates} AND "Close Price" > 0 AND "SF" >= 400 '
@@ -1994,17 +2062,19 @@ def market_health(
     selected_ids: list[int] | None = None,
     metric: str | None = None,
     days: int = DEFAULT_MARKET_HEALTH_DAYS,
+    period: str | None = None,
 ) -> dict | None:
     """Market Health exactly as Real_Stat.py computes it.
 
     `selected_ids` None = every area (the report with nothing selected;
     Real_Stat always has a selection). [] or nothing in range → None.
+    `days` 0 with a `period`: the window is the report's whole Time Period.
     """
-    from datetime import timedelta
-
     if selected_ids is not None and not selected_ids:
         return None
-    days = int(days) if int(days or 0) in MARKET_HEALTH_DAYS else DEFAULT_MARKET_HEALTH_DAYS
+    whole = not days and bool(period)
+    if not whole:
+        days = int(days) if int(days or 0) in MARKET_HEALTH_DAYS else DEFAULT_MARKET_HEALTH_DAYS
     rental = metric in RENTAL_HEALTH_METRICS
     tbl, active_tbl = ("rentals", "current_rentals") if rental else ("sales", "current_sales")
 
@@ -2023,8 +2093,9 @@ def market_health(
     # inputs, so a filter no longer inflates Months of Inventory.
     active_pf = _rs_prop_sql(filters, rental, '"Original List Price"')
 
-    e = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
-    s = e - timedelta(days=days)
+    s, e = window_dates(0 if whole else days, period or "")
+    if whole:
+        days = max(1, (e - s).days)
     s_prev, e_prev = s - timedelta(days=365), e - timedelta(days=365)
 
     def _dates(a, b):
@@ -2094,6 +2165,7 @@ def market_health(
         "color": color,
         "marketType": "rental" if rental else "sale",
         "days": days,
+        "window": "period" if whole else days,
         "start": s.strftime("%Y-%m-%d"),
         "end": e.strftime("%Y-%m-%d"),
         "metrics": {k: round(v, 1) for k, v in scores.items()},
