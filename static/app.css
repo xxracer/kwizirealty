@@ -538,7 +538,7 @@ html[data-theme="day"] .chat-panel { background: rgba(255,255,255,.97); box-shad
   color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .chat-form button:disabled { opacity: .5; cursor: not-allowed; }
-.fab-lbl, .chat-map { display: none; }
+.fab-lbl, .chat-map, .chat-pros { display: none; }
 .chat-inline {
   display: block; margin-top: .5rem; padding: .4rem .7rem; border-radius: .6rem; font: inherit; font-weight: 700;
   background: #2563eb; color: #fff; border: none; cursor: pointer;
@@ -564,6 +564,12 @@ html[data-theme="day"] .chat-panel { background: rgba(255,255,255,.97); box-shad
     background: rgba(255,255,255,.18); border: 1px solid rgba(255,255,255,.35); color: #fff;
     font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer;
   }
+  /* Sponsored professionals under Ressy's header: one banner, taking turns. */
+  .chat-pros:not([hidden]) { display: block; flex-shrink: 0; padding: .6rem .75rem 0; }
+  .chat-pros .pros { padding: .35rem .45rem .45rem; }
+  .chat-pros .pros-head { margin-bottom: .3rem; }
+  /* The keyboard leaves little room: the banner steps aside while typing. */
+  .chat-panel.typing .chat-pros { display: none; }
   .chat-messages { padding: 1rem; gap: .7rem; }
   .chat-msg { max-width: 88%; font-size: 1rem; line-height: 1.5; padding: .7rem .9rem; }
   .chat-options { gap: .5rem; padding: 0 1rem .75rem; }
@@ -1062,3 +1068,77 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; user-sel
   background: rgb(var(--ink) / .05); color: var(--fg-strong); font-size: 11px; font-family: inherit; }
 .conf-help { margin: .4rem 0 0; font-size: 10px; line-height: 1.5; color: var(--fg-muted); }
 .conf-help b { color: var(--fg-2); }
+
+/* ── PDF report (Export PDF = the browser's print dialog) ──────────────────
+   Paper layout: the day theme (set by map.js while printing), a cover page,
+   then every card complete, one after another, without on-screen controls. */
+.print-only { display: none; }
+@page {
+  size: letter; margin: 14mm 13mm 16mm;
+  @bottom-left { content: "ResDogs · Houston market report · www.resdogs.app"; font: 8pt Arial, sans-serif; color: #6b7280; }
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt Arial, sans-serif; color: #6b7280; }
+}
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
+  .app, .workspace, .main-col, .main-inner, .report, .report-root {
+    display: block !important; height: auto !important; max-height: none !important; overflow: visible !important;
+    position: static !important; padding: 0 !important; margin: 0 !important; background: #fff !important; border: none !important; box-shadow: none !important;
+  }
+  .header, .summary, .sidebar, .backdrop, .sidebar-toggle, .map-card, .map-row, #pros-strip, .chat-fab, .chat-panel,
+  .toast, .umodal, .report-head, .card-tools, #report-layout-reset, .map-windows, body > div[style*="fixed"] { display: none !important; }
+  .print-only { display: block !important; }
+
+  /* cards */
+  .report-cards { display: block !important; }
+  .report-cards > .card {
+    height: auto !important; width: auto !important; min-height: 0 !important; margin: 0 0 5mm !important;
+    break-inside: avoid; background: #fff !important; border: 1px solid #d7dce5 !important; border-radius: 8px !important; box-shadow: none !important;
+  }
+  /* Long cards may continue on the next page; their rows stay whole. */
+  .report-cards > .card[data-card="market-overview"], .report-cards > .card[data-card="deal-finder"] { break-inside: auto; }
+  .report-cards > .card > .card-head { break-after: avoid; background: #f5f7fb !important; border-bottom: 1px solid #e3e7ee !important; cursor: default; }
+  .report-cards > .card > .card-body { overflow: visible !important; max-height: none !important; height: auto !important; }
+  .report-cards > .card.collapsed > .card-body { display: block !important; }
+  tr, .stat-tile, .subpanel, .subrow, .tile, .cmp-box, .mo-rate, figure, svg { break-inside: avoid; }
+  thead { display: table-header-group; }
+  /* Controls show only the choice that was made. */
+  .card .seg-btn:not(.active), .mo-use, .fc-chip.off, .cmp-controls .check { display: none !important; }
+  .card select, .card input[type="number"], .card input[type="text"] {
+    appearance: none; -webkit-appearance: none; border: none !important; background: none !important; box-shadow: none !important;
+    padding: 0 !important; font-weight: 700; color: #111827 !important; width: auto !important;
+  }
+
+  /* cover page */
+  #print-cover { break-after: page; color: #111827; font-family: Arial, Helvetica, sans-serif; }
+  .pc-brand { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; border-bottom: 3px solid #2563eb; }
+  .pc-brand img { width: 40px; height: 40px; border-radius: 8px; }
+  .pc-brand b { display: block; font-size: 17pt; letter-spacing: -.02em; }
+  .pc-brand span { font-size: 8.5pt; color: #4b5563; }
+  .pc-date { margin-left: auto; text-align: right; font-size: 9.5pt; font-weight: 700; }
+  .pc-title { margin: 10px 0 2px; font-size: 20pt; line-height: 1.15; letter-spacing: -.02em; }
+  .pc-title small { display: block; font-size: 9pt; letter-spacing: .12em; text-transform: uppercase; color: #2563eb; margin-bottom: 3px; }
+  .pc-sub { margin: 0 0 10px; font-size: 10pt; color: #4b5563; }
+  .pc-map { margin: 0 0 10px; border: 1px solid #d7dce5; border-radius: 8px; overflow: hidden; }
+  .pc-map img { display: block; width: 100%; height: 64mm; object-fit: contain; background: #eef1f5; }
+  .pc-map figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px;
+    padding: 6px 10px; font-size: 8.5pt; color: #374151; background: #f5f7fb; }
+  .pc-legend { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+  .pc-legend i { display: inline-block; width: 120px; height: 8px; border-radius: 4px; }
+  .pc-h { margin: 9px 0 5px; font-size: 10pt; letter-spacing: .08em; text-transform: uppercase; color: #1f2937; }
+  .pc-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .pc-tile { border: 1px solid #d7dce5; border-left: 3px solid #2563eb; border-radius: 6px; padding: 6px 8px; break-inside: avoid; }
+  .pc-tile .k { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .05em; color: #4b5563; }
+  .pc-tile .v { font-size: 13pt; font-weight: 800; margin-top: 1px; }
+  .pc-tile .s { font-size: 7.5pt; color: #6b7280; }
+  .pc-setup { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  .pc-setup th { width: 30%; text-align: left; vertical-align: top; color: #4b5563; font-weight: 700; padding: 2.5px 8px 2.5px 0; border-bottom: 1px solid #e5e7eb; }
+  .pc-setup td { padding: 2.5px 0; border-bottom: 1px solid #e5e7eb; }
+  .pc-areas { font-size: 8.5pt; line-height: 1.5; color: #374151; margin: 0; }
+  .pc-guide ul { margin: 0; padding-left: 14px; columns: 2; column-gap: 18px; font-size: 8pt; line-height: 1.4; color: #374151; }
+  .pc-guide li { break-inside: avoid; }
+  .pc-guide li { margin: 1px 0; }
+  #print-end { break-inside: avoid; color: #111827; font-family: Arial, Helvetica, sans-serif; }
+  .pc-legal { margin-top: 9px; padding-top: 6px; border-top: 1px solid #d7dce5; font-size: 7.5pt; line-height: 1.45; color: #6b7280; }
+  .pc-legal p { margin: 0 0 3px; }
+}
