@@ -819,6 +819,7 @@
       toast('The report could not be loaded. ' + (err.message || ''));
       return false;
     }
+    state.lastReportData = data;                     // the PDF cover's key numbers
     renderMarketHealth(data.marketHealth);
     renderSalesTaxRent(data.stats, data.current);
     loadMarketOverview();
@@ -2421,7 +2422,254 @@
       $('#report').hidden = true;
       syncSelection();
     });
-    $('#report-print').addEventListener('click', () => window.print());
+    $('#report-print').addEventListener('click', exportReportPdf);
+    // Ctrl/Cmd+P on an open report gets the same printed layout.
+    window.addEventListener('beforeprint', () => { if (state.reportOpen && !state.printing) preparePrint(); });
+    window.addEventListener('afterprint', finishPrint);
+  }
+
+  // ── PDF report ─────────────────────────────────────────────────────────────
+  // "Export PDF" prints the report in a layout made for paper: the day theme,
+  // a cover page (title, map snapshot, the full report setup, key numbers, how
+  // to read it, sources), then every card in the user's order, complete, with
+  // the on-screen controls left out. The browser's print dialog saves the PDF.
+  const PROPERTY_TYPE_LABEL = { 'single-family': 'Single-family homes', all: 'All property types', other: 'Townhouses, condos and multi-family' };
+  const LIST_FILTER_LABEL = {
+    cities: 'Cities', schoolDistricts: 'School districts', elementary: 'Elementary schools', middle: 'Middle schools',
+    highschools: 'High schools', elementaryRating: 'Elementary rating', middleRating: 'Middle school rating', highRating: 'High school rating',
+  };
+
+  /** The filters that differ from the defaults, in words. */
+  function describeFilters(f) {
+    const d = B.defaultFilters || {};
+    const out = [];
+    (B.rangeControls || []).forEach((rc) => {
+      const lo = f[rc.low], hi = f[rc.high];
+      const loSet = lo != null && Number(lo) > Number(d[rc.low]);
+      const hiSet = hi != null && Number(hi) < Number(d[rc.high]);
+      if (loSet && hiSet) out.push([rc.label, `${fmtRange(rc, lo)} – ${fmtRange(rc, hi)}`]);
+      else if (loSet) out.push([rc.label, `at least ${fmtRange(rc, lo)}`]);
+      else if (hiSet) out.push([rc.label, `up to ${fmtRange(rc, hi)}`]);
+    });
+    const covered = new Set((B.rangeControls || []).flatMap((rc) => [rc.low, rc.high]));
+    [['beds', 'Bedrooms'], ['baths', 'Bathrooms']].forEach(([k, label]) => {
+      if (covered.has(`${k}Min`)) return;
+      const lo = Number(f[`${k}Min`]), hi = Number(f[`${k}Max`]);
+      const loSet = lo > Number(d[`${k}Min`]), hiSet = hi < Number(d[`${k}Max`]);
+      if (loSet && hiSet) out.push([label, lo === hi ? `${lo}` : `${lo} – ${hi}`]);
+      else if (loSet) out.push([label, `${lo}+`]);
+      else if (hiSet) out.push([label, `up to ${hi}`]);
+    });
+    if (f.pool && f.pool !== 'any') out.push(['Pool', f.pool === 'yes' ? 'With a pool' : f.pool === 'no' ? 'No pool' : String(f.pool)]);
+    Object.entries(LIST_FILTER_LABEL).forEach(([k, label]) => {
+      const v = f[k];
+      if (Array.isArray(v) && v.length) out.push([label, v.join(', ')]);
+    });
+    return out;
+  }
+
+  function pdfDate(d) {
+    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  }
+
+  /** The [west, south, east, north] box around the selected areas. */
+  function selectionBounds() {
+    let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+    const walk = (c) => {
+      if (typeof c[0] === 'number') { w = Math.min(w, c[0]); e = Math.max(e, c[0]); s = Math.min(s, c[1]); n = Math.max(n, c[1]); return; }
+      c.forEach(walk);
+    };
+    selectedIds().forEach((pid) => { const g = state.features[pid] && state.features[pid].geometry; if (g && g.coordinates) walk(g.coordinates); });
+    return Number.isFinite(w) ? [[w, s], [e, n]] : null;
+  }
+
+  /** A picture of the map framed on the selection; '' when the browser will not give one. */
+  async function mapSnapshot() {
+    const map = state.map;
+    if (!map) return '';
+    const cam = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() };
+    const bounds = selectionBounds();
+    const settle = () => new Promise((res) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; res(); } };
+      map.once('idle', finish);
+      setTimeout(finish, 4000);                      // tiles that never finish: take what is there
+    });
+    // Thicker pink outlines, so the selection reads on paper.
+    const thick = !!map.getLayer('areas-line');
+    if (thick) map.setPaintProperty('areas-line', 'line-width', ['case', ['boolean', ['feature-state', 'selected'], false], 4.5, 0.6]);
+    try {
+      if (bounds) map.fitBounds(bounds, { padding: 40, maxZoom: 13, animate: false });
+      await settle();
+      return await new Promise((res) => {
+        map.once('render', () => { try { res(map.getCanvas().toDataURL('image/jpeg', 0.9)); } catch (err) { res(''); } });
+        map.triggerRepaint();
+      });
+    } catch (err) {
+      return '';
+    } finally {
+      if (thick) map.setPaintProperty('areas-line', 'line-width', ['case', ['boolean', ['feature-state', 'selected'], false], 2.5, 0.75]);
+      if (bounds) map.jumpTo(cam);
+    }
+  }
+
+  /** The key numbers on the cover, from what the report already loaded. */
+  function pdfKeyNumbers() {
+    const d = state.lastReportData || {};
+    const s = d.stats || {};
+    const tiles = [];
+    const add = (label, value, sub) => { if (value != null && value !== '' && value !== '—') tiles.push({ label, value, sub }); };
+    if (s.count) add('Homes sold', compact(s.count), 'in the time period');
+    if (s.avgSale) add('Average sale price', money(s.avgSale), s.avgSqft ? `${money(s.avgSqft)} per sq ft` : '');
+    if (s.avgDom) add('Days on market', `${Math.round(s.avgDom)} days`, 'average, sold homes');
+    if (s.rentCount > 0 && s.medianRent > 0) add('Median rent', `${money(s.medianRent)}/mo`, `${compact(s.rentCount)} leases`);
+    const h = d.marketHealth;
+    if (h && h.score != null) add('Market health', `${Math.round(h.score)} / 100`, h.label || '');
+    const all = state.lastYield && state.lastYield.groups && state.lastYield.groups[0];
+    if (all && all.price > 0 && all.rent > 0) add('Gross rental yield', `${((all.rent * 12 / all.price) * 100).toFixed(1)}%`, 'yearly rent ÷ price');
+    const ts = state.lastTimeSeries;
+    if (ts && ts.series && ts.series.length > (ts.yoySteps || 12)) {
+      const full = ts.series.filter((p) => !p.partial && p.value);
+      const step = ts.yoySteps || 12;
+      if (full.length > step) {
+        const now = full[full.length - 1].value, then = full[full.length - 1 - step].value;
+        const pct = ((now - then) / then) * 100;
+        add('1-year price change', `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`, `${ts.metric || 'median'} vs a year earlier`);
+      }
+    }
+    const fc = state.lastForecast && state.lastForecast.summary;
+    if (fc && fc.forecast_3yr) add('3-year forecast', money(fc.forecast_3yr), `${fc.annual_pct >= 0 ? '+' : ''}${Number(fc.annual_pct).toFixed(1)}% a year (trend)`);
+    return tiles;
+  }
+
+  function buildPrintCover(snapshot) {
+    let cover = $('#print-cover');
+    if (!cover) {
+      cover = document.createElement('section');
+      cover.id = 'print-cover';
+      cover.className = 'print-only';
+      $('#report').prepend(cover);
+    }
+    const esc = escapeHtml;
+    const b = B.boundaries.find((x) => x.key === state.boundary) || B.boundaries[0];
+    const m = B.metrics.find((x) => x.key === state.metric) || B.metrics[0];
+    const names = selectedLabels().filter(Boolean);
+    const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
+    const title = names.length ? shown : 'All visible areas';
+    const now = new Date();
+    const who = state.account && state.account.signedIn ? (state.account.name || state.account.username || '') : '';
+    const { lo, hi } = scaleValues();
+    const palette = state.reverse ? B.palette.slice().reverse() : B.palette;
+    const filters = describeFilters(state.applied || {});
+    const scaleText = state.autoScale
+      ? `Automatic: ${formatValue(state.metric, lo)} to ${formatValue(state.metric, hi)}`
+      : `Custom: ${formatValue(state.metric, lo)} to ${formatValue(state.metric, hi)}${state.clipOutside ? ', areas outside the range hidden' : ''}`;
+    const setup = [
+      ['Areas', `${names.length || 'All visible'} · ${esc(b.name)}`],
+      ['Map colored by', esc(m.label)],
+      ['Time period', esc(periodLabel(state.period))],
+      ['Property type', esc(PROPERTY_TYPE_LABEL[(state.applied.propertyTypes || [])[0]] || (state.applied.propertyTypes || []).join(', ') || 'All')],
+      ['Other filters', filters.length ? filters.map(([k, v]) => `<b>${esc(k)}:</b> ${esc(v)}`).join('<br/>') : 'None (all homes that match the above)'],
+      ['Color range', esc(scaleText) + (state.reverse ? ' (colors reversed)' : '')],
+      ['Minimum properties', `${minCount()} per area to be colored`],
+      ['Market health window', `Last ${state.healthDays} days before the latest sale`],
+      ['Records in report', esc($('#report-rows').textContent || '')],
+    ];
+    const tiles = pdfKeyNumbers();
+    cover.innerHTML = `
+      <header class="pc-brand">
+        <img src="/static/red-dogs-logo-64.png" alt="" width="40" height="40"/>
+        <div><b>ResDogs</b><span>Houston real estate market data</span></div>
+        <div class="pc-date">${esc(pdfDate(now))}${who ? `<br/><span>Prepared for ${esc(who)}</span>` : ''}</div>
+      </header>
+      <h1 class="pc-title"><small>Market report</small>${esc(title)}</h1>
+      <p class="pc-sub">${esc(b.name)} · ${esc(periodLabel(state.period))} · ${esc(PROPERTY_TYPE_LABEL[(state.applied.propertyTypes || [])[0]] || 'All property types')}</p>
+      ${snapshot ? `<figure class="pc-map">
+        <img src="${snapshot}" alt="Map of the areas in this report"/>
+        <figcaption>
+          <span>Areas in this report are outlined in pink. Colors show <b>${esc(m.label)}</b>:</span>
+          <span class="pc-legend"><span>${esc(formatValue(state.metric, lo))}</span><i style="background:linear-gradient(to right, ${palette.join(', ')})"></i><span>${esc(formatValue(state.metric, hi))}</span></span>
+        </figcaption>
+      </figure>` : ''}
+      ${tiles.length ? `<h2 class="pc-h">Key numbers</h2>
+      <div class="pc-tiles">${tiles.map((t) => `<div class="pc-tile"><div class="k">${esc(t.label)}</div><div class="v">${esc(t.value)}</div>${t.sub ? `<div class="s">${esc(t.sub)}</div>` : ''}</div>`).join('')}</div>` : ''}
+      <h2 class="pc-h">Report setup</h2>
+      <table class="pc-setup"><tbody>${setup.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</tbody></table>
+      ${names.length > 6 ? `<h2 class="pc-h">All ${names.length} areas</h2><p class="pc-areas">${names.map(esc).join(' · ')}</p>` : ''}
+      <div class="pc-guide">
+        <h2 class="pc-h">How to read this report</h2>
+        <ul>
+          <li><b>Houston market overview</b> — mortgage rates and Houston-wide indicators, the same for every report.</li>
+          <li><b>Market health</b> — 0 to 100 from months of inventory, days on market, sale-to-list ratio and volume trend: low favors buyers, high favors sellers.</li>
+          <li><b>Sales · tax · rent</b> — what sold and rented in these areas in the time period, and what is listed now.</li>
+          <li><b>Rental yield &amp; cash flow</b> — a typical home bought at the median price and rented at the median rent.</li>
+          <li><b>Deal finder</b> — homes for sale priced furthest below their area's median sold price per sq ft.</li>
+          <li><b>Time series, month comparison, forecast</b> — how prices moved, and where the trend points. Forecasts are estimates.</li>
+          <li><b>Confidence</b> — figures from only a few sales are marked Low or Lowest; read them with care.</li>
+        </ul>
+      </div>
+    `;
+    let end = $('#print-end');
+    if (!end) {
+      end = document.createElement('section');
+      end.id = 'print-end';
+      end.className = 'print-only';
+      $('#report').appendChild(end);
+    }
+    end.innerHTML = `
+      <footer class="pc-legal">
+        <p><b>Sources:</b> MLS sales and lease records in the ResDogs database (as of ${esc(B.referenceDate ? pdfDate(new Date(`${B.referenceDate}T00:00:00`)) : 'the latest update')}); Freddie Mac, Realtor.com, FHFA, BLS, Census and the University of Michigan through FRED.</p>
+        <p>Estimates and forecasts are informational and not financial, legal or appraisal advice. Verify figures before relying on them.</p>
+        <p>ResDogs is operated by Kwizi Rent LLC dba Kwizi Realty, LLC, a licensed Texas real estate brokerage · www.resdogs.app · info@resdogs.app<br/>
+        Texas Real Estate Commission Information About Brokerage Services: www.resdogs.app/iabs · Consumer Protection Notice: www.resdogs.app/consumer-protection-notice</p>
+      </footer>`;
+    return cover;
+  }
+
+  /** Switch the page to its paper layout (sync: also runs from Ctrl/Cmd+P). */
+  function preparePrint(snapshot) {
+    const root = document.documentElement;
+    state.printing = {
+      theme: root.getAttribute('data-theme'),
+      collapsed: $$('#report-cards > .card.collapsed'),
+    };
+    buildPrintCover(snapshot !== undefined ? snapshot : state.lastSnapshot || '');
+    state.printing.collapsed.forEach((c) => c.classList.remove('collapsed'));
+    root.setAttribute('data-theme', 'day');
+    root.classList.add('printing');
+  }
+
+  function finishPrint() {
+    const p = state.printing;
+    if (!p) return;
+    const root = document.documentElement;
+    if (p.theme) root.setAttribute('data-theme', p.theme);
+    root.classList.remove('printing');
+    p.collapsed.forEach((c) => c.classList.add('collapsed'));
+    state.printing = null;
+  }
+
+  async function exportReportPdf() {
+    const btn = $('#report-print');
+    btn.disabled = true;
+    try {
+      toast('Preparing the PDF…');
+      state.lastSnapshot = await mapSnapshot();
+      preparePrint(state.lastSnapshot);
+      // Let the day theme and the cover's images lay out before printing.
+      await Promise.all($$('#print-cover img').map((img) => (img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; }))));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      window.print();
+    } finally {
+      btn.disabled = false;
+      // afterprint restores the screen layout. A browser that never sends it:
+      // restore on the next touch or click once the dialog is gone.
+      setTimeout(() => {
+        if (!state.printing) return;
+        const back = () => { finishPrint(); window.removeEventListener('pointerdown', back, true); };
+        window.addEventListener('pointerdown', back, true);
+      }, 1500);
+    }
   }
 
   function initSidebar() {
@@ -3119,8 +3367,17 @@
       const data = await api('/api/ads', params);
       if (seq !== sponsorSeq) return;               // a newer selection already asked
       window.ResdogsSponsor.strip(host, data, { layout: 'row' });
+      // The same professionals inside Ressy (shown on phones, where Ressy
+      // covers the strip); one banner at a time, sliding like the strip.
+      const chatHost = document.getElementById('chat-pros');
+      if (chatHost) window.ResdogsSponsor.strip(chatHost, data, { layout: 'row' });
     } catch (err) {
-      if (seq === sponsorSeq) { window.ResdogsSponsor.strip(host, { ads: [] }); sponsorKey = ''; }
+      if (seq === sponsorSeq) {
+        window.ResdogsSponsor.strip(host, { ads: [] });
+        const chatHost = document.getElementById('chat-pros');
+        if (chatHost) window.ResdogsSponsor.strip(chatHost, { ads: [] });
+        sponsorKey = '';
+      }
     }
     fitMapToSponsors();
   }
@@ -3131,7 +3388,11 @@
   window.addEventListener('resize', () => { clearTimeout(window.__prosFit); window.__prosFit = setTimeout(fitMapToSponsors, 150); });
 
   // ── Ressy AI chat ──────────────────────────────────────────────────────────
-  const chatState = { messages: [], busy: false, started: false };
+  // On phones the map is hard to work with, so Ressy is the main screen: it
+  // opens full screen, and the map and the reports are where its answers land.
+  const chatState = { messages: [], busy: false, started: false, userClosed: false };
+  const phoneMQ = window.matchMedia('(max-width: 639px)');
+  const isPhone = () => phoneMQ.matches;
 
   function chatBubble(role, text) {
     const el = document.createElement('div');
@@ -3148,6 +3409,7 @@
     host.hidden = false;
     host.innerHTML = options.map((o) => `<button data-opt="${String(o).replace(/"/g, '&quot;')}">${o}</button>`).join('');
     host.querySelectorAll('[data-opt]').forEach((b) => b.addEventListener('click', () => {
+      if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
       const value = b.dataset.opt;
       host.hidden = true;
       host.innerHTML = '';
@@ -3168,6 +3430,7 @@
       selectedNames: selectedLabels(),
       filters: state.applied,
       stats: { count },
+      device: isPhone() ? 'phone' : 'desktop',
       scale: (() => {
         const { lo, hi } = scaleValues();
         return { auto: !!state.autoScale, min: lo, max: hi, dataMin: state.vmin, dataMax: state.vmax,
@@ -3177,8 +3440,12 @@
     };
   }
 
+  /** Apply Ressy's actions. Returns what changed: 'report', 'map' or ''. */
   async function applyChatActions(actions) {
+    let shown = '';
+    const mapChanged = () => { if (!shown) shown = 'map'; };
     for (const a of actions || []) {
+      if (a.type !== 'ask' && a.type !== 'select_areas' && a.type !== 'report_visible') mapChanged();
       if (a.type === 'set_boundary' && a.boundary !== GUEST_BOUNDARY && !isMember()) {
         openRegister('Other boundaries are available with a free account.');
       } else if (a.type === 'set_boundary' && a.boundary !== 'areas' && B.boundaries.some((b) => b.key === a.boundary)) {
@@ -3222,22 +3489,41 @@
           window.__rd.select(idx);
           const c = state.centroids[idx[0]];
           if (c) state.map.flyTo({ center: c, zoom: 12 });
+          mapChanged();
         }
-        if (a.report) await openReport();
+        if (a.report && await openReport()) shown = 'report';
       } else if (a.type === 'report_visible') {
         // Ressy: a report on every area the map shows now (its range,
         // confidence level and filters were set by the actions before).
         selectAllVisible();
-        await openReport();
+        if (await openReport()) shown = 'report';
       } else if (a.type === 'ask') {
         chatOptions(a.options || [], a.multi);
       }
     }
+    return shown;
+  }
+
+  /** Phone: a button under Ressy's reply that shows the changed map. */
+  function chatShowMapButton(bubble) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chat-inline';
+    b.textContent = 'Show on the map →';
+    b.addEventListener('click', () => {
+      chatState.userClosed = true;
+      state.openChat(false);
+      $('.map-card').scrollIntoView({ block: 'start' });
+    });
+    bubble.appendChild(b);
   }
 
   async function chatSend(text) {
     const value = String(text || '').trim();
     if (!value || chatState.busy) return;
+    // Guests can open Ressy (on phones it is the first screen), but chatting
+    // needs a free account. Keep what they typed for after they sign in.
+    if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
     chatState.messages.push({ role: 'user', content: value });
     chatBubble('user', value);
     chatOptions([], false);
@@ -3260,8 +3546,16 @@
       }
       const reply = data.reply || '…';
       chatState.messages.push({ role: 'assistant', content: reply });
-      chatBubble('bot', reply);
-      await applyChatActions(data.actions || []);
+      const bubble = chatBubble('bot', reply);
+      const shown = await applyChatActions(data.actions || []);
+      if (isPhone() && shown === 'report') {
+        // The report is the answer: step aside so it shows (the pill brings Ressy back).
+        state.openChat(false);
+        $('#report').scrollIntoView({ block: 'start' });
+      } else if (isPhone() && shown === 'map') {
+        chatShowMapButton(bubble);
+        $('#chat-messages').scrollTop = $('#chat-messages').scrollHeight;
+      }
     } catch (err) {
       typing.remove();
       chatBubble('bot', 'I could not reach the server. Please try again.');
@@ -3269,7 +3563,8 @@
     } finally {
       chatState.busy = false;
       $('#chat-send').disabled = false;
-      $('#chat-input').focus();
+      // On a phone, refocusing would pop the keyboard over the answer.
+      if (!isPhone()) $('#chat-input').focus();
     }
   }
 
@@ -3277,31 +3572,61 @@
     const open = (v) => {
       $('#chat-panel').hidden = !v;
       $('#chat-fab').hidden = v;
+      document.documentElement.classList.toggle('chat-full', v && isPhone());
       if (v && !chatState.started) {
         chatState.started = true;
-        const hello = 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any area, or try a suggestion:';
+        const hello = isPhone()
+          ? 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any Houston area, ZIP code or address, and I’ll bring up the numbers or a full report. Try:'
+          : 'Hi! I’m Ressy, the ResDogs real-estate assistant. Ask me about any area, or try a suggestion:';
         chatState.messages.push({ role: 'assistant', content: hello });
         chatBubble('bot', hello);
         chatOptions(['Report for Katy', '4+ beds under $500k', 'Show rental prices', 'Compare Sugar Land and Cypress'], false);
       }
-      if (v) setTimeout(() => $('#chat-input').focus(), 50);
+      // A phone keyboard would cover the suggestions: let them tap the box first.
+      if (v && !isPhone()) setTimeout(() => $('#chat-input').focus(), 50);
     };
-    // Ressy is for registered members (signed in, email verified).
+    state.openChat = open;
+    // Chatting is for registered members (signed in, email verified). On a
+    // phone guests still see Ressy first; sending asks them to sign up.
     $('#chat-fab').addEventListener('click', () => {
-      if (!isMember()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
+      if (!isMember() && !isPhone()) { openRegister('Ressy, the AI assistant, is included with a free account.'); return; }
+      chatState.userClosed = false;
       open(true);
     });
-    $('#chat-close').addEventListener('click', () => open(false));
-    // Signing out closes Ressy and forgets the conversation.
+    const close = () => { chatState.userClosed = true; open(false); };
+    $('#chat-close').addEventListener('click', close);
+    $('#chat-map').addEventListener('click', close);
+    // Signing out forgets the conversation. On a phone Ressy stays the main
+    // screen (unless they had put it away); elsewhere it closes.
     state.resetChat = () => {
-      open(false);
       chatState.messages = []; chatState.started = false;
       $('#chat-messages').textContent = ''; chatOptions([], false);
+      open(isPhone() && !chatState.userClosed);
     };
+    // iOS keeps fixed elements full height under the keyboard: size the
+    // full-screen chat to the part of the screen that is visible.
+    const vv = window.visualViewport;
+    if (vv) {
+      const fit = () => {
+        const panel = $('#chat-panel');
+        panel.style.setProperty('--vvh', `${vv.height}px`);
+        panel.style.setProperty('--vvt', `${vv.offsetTop}px`);
+        $('#chat-messages').scrollTop = $('#chat-messages').scrollHeight;
+      };
+      vv.addEventListener('resize', fit);
+      vv.addEventListener('scroll', fit);
+      fit();
+    }
+    phoneMQ.addEventListener('change', () => {
+      document.documentElement.classList.toggle('chat-full', !$('#chat-panel').hidden && isPhone());
+    });
+    if (isPhone()) open(true);
     $('#chat-form').addEventListener('submit', (e) => {
       e.preventDefault();
       chatSend($('#chat-input').value);
     });
+    $('#chat-input').addEventListener('focus', () => $('#chat-panel').classList.add('typing'));
+    $('#chat-input').addEventListener('blur', () => $('#chat-panel').classList.remove('typing'));
   }
 
   // ── report boxes ON the map ───────────────────────────────────────────────
@@ -3864,6 +4189,9 @@
       return renderReport();
     },
     refresh: refreshAll,
+    // QA: lay the report out for paper without opening the print dialog.
+    async preparePrint() { state.lastSnapshot = await mapSnapshot(); preparePrint(state.lastSnapshot); },
+    finishPrint,
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

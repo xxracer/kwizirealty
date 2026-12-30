@@ -262,7 +262,18 @@ You answer ONLY with the internal data of this platform.
    select_map_areas with generate_report=true if they asked for a report.
 6. Keep answers short (2-4 sentences) and concrete.
 7. After a tool call, confirm in one sentence what you changed.
+{_PHONE_RULES if ctx.get('device') == 'phone' else ''}
 """.strip()
+
+
+# The user is on a phone, where the map is hard to work with: Ressy does the work.
+_PHONE_RULES = """
+8. The user is on a PHONE and can barely use the map. Never ask them to click, tap, drag,
+   draw a box or lasso, or open the filters; do it for them with the tools. When they ask
+   about an area, give its key numbers in the chat (get_area_stats); when they ask for a
+   report or a comparison, generate it (select_map_areas with generate_report=true, or
+   report_matching_areas). Keep replies to 1-3 short sentences.
+""".rstrip()
 
 
 def _gemini(contents: list, context: dict, tools: bool = True) -> dict:
