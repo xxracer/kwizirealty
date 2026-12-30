@@ -415,16 +415,30 @@ def api_tiles(name: str, request: Request):
 
 # ── report ───────────────────────────────────────────────────────────────────
 
-def _window_days(q, name: str) -> int:
-    """A card's window: 30/60/90/180 days, or 0 = the report's whole Time Period ("period")."""
+def _window_days(q, name: str, allowed=None, default=None) -> int:
+    """A card's window: N days (30/60/90/180, or 90/180/365 for the long
+    cards), or 0 = the report's whole Time Period ("period")."""
+    allowed = allowed or engine.CARD_WINDOW_DAYS
+    default = default or engine.DEFAULT_CARD_WINDOW_DAYS
     raw = str(q.get(name) or "").strip().lower()
     if raw == "period":
         return 0
     try:
-        days = int(raw or engine.DEFAULT_CARD_WINDOW_DAYS)
+        days = int(raw or default)
     except (TypeError, ValueError):
-        days = engine.DEFAULT_CARD_WINDOW_DAYS
-    return days if days in engine.CARD_WINDOW_DAYS else engine.DEFAULT_CARD_WINDOW_DAYS
+        days = default
+    return days if days in allowed else default
+
+
+def _long_days(q, name: str) -> int:
+    return _window_days(q, name, engine.LONG_WINDOW_DAYS, engine.DEFAULT_LONG_WINDOW_DAYS)
+
+
+def _with_window(result: dict, days: int, period: str) -> dict:
+    """A card's result labelled with its window (a copy: results are cached)."""
+    start, end = engine.window_dates(days, period)
+    return {**(result or {}), "window": days or "period",
+            "start": start.strftime("%Y-%m-%d"), "end": end.strftime("%Y-%m-%d")}
 
 
 def _health_days(q) -> int:
@@ -453,6 +467,29 @@ def api_market_health(
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse({"marketHealth": engine.market_health(
         filters, boundary, selection, metric, _health_days(q), period=period)})
+
+
+@app.get("/api/report-card")
+def api_report_card(
+    request: Request,
+    card: str = "",
+    boundary: str = DEFAULT_BOUNDARY,
+    period: str = DEFAULT_PERIOD,
+):
+    """One report card over its own window (its Period dropdown): card=yield or deals."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = _allowed_boundary(request, boundary)
+    poly_ids = _report_selection(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    days = _long_days(q, "days")
+    if card == "yield":
+        out = engine.investor_yield(filters, period, boundary, selection, days or None)
+    elif card == "deals":
+        out = engine.deal_finder(filters, period, boundary, selection, 10, days or None)
+    else:
+        raise HTTPException(status_code=400, detail="unknown card")
+    return JSONResponse({"card": card, "data": _with_window(out, days, period)})
 
 
 @app.get("/api/sales-tax-rent")
@@ -585,8 +622,10 @@ def api_report(
         f_stats = pool.submit(engine.area_stats, filters, period, selection, boundary)
         # Listings on the market now (no period: they are today's listings).
         f_current = pool.submit(engine.current_stats, filters, boundary, selection)
-        f_yield = pool.submit(engine.investor_yield, filters, period, boundary, selection)
-        f_deals = pool.submit(engine.deal_finder, filters, period, boundary, selection)
+        # Rental Yield and Deal Finder: their own window (default the last 12 months).
+        yield_days, deal_days = _long_days(q, "yieldDays"), _long_days(q, "dealDays")
+        f_yield = pool.submit(engine.investor_yield, filters, period, boundary, selection, yield_days or None)
+        f_deals = pool.submit(engine.deal_finder, filters, period, boundary, selection, 10, deal_days or None)
         f_years = pool.submit(engine.year_built_histogram, filters, period, boundary, selection)
         # Market Health has its own window (last N days, as in Real_Stat),
         # independent of the report's period.
@@ -625,8 +664,8 @@ def api_report(
         "stats": stats,
         "salesWindow": _sales_window(window_stats, stp_days, period),
         "current": current,
-        "rentalYield": rental_yield,
-        "deals": deals,
+        "rentalYield": _with_window(rental_yield, yield_days, period),
+        "deals": _with_window(deals, deal_days, period),
         "marketHealth": health,
         "forecast": engine.build_forecast(series_all),
         "monthly": monthly,

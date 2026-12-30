@@ -335,6 +335,9 @@ def first_date():
 
 CARD_WINDOW_DAYS = (30, 60, 90, 180)   # the Sales · Tax · Rent / Market Health choices
 DEFAULT_CARD_WINDOW_DAYS = 90
+# Rental Yield and Deal Finder need more sales for their medians / benchmarks.
+LONG_WINDOW_DAYS = (90, 180, 365)
+DEFAULT_LONG_WINDOW_DAYS = 365
 
 
 def window_dates(days: int | None, period: str) -> tuple:
@@ -1777,22 +1780,23 @@ def _raw_area(boundary: str, selected_ids: list[int] | None) -> str:
     return f"{col} IN ({', '.join(str(int(p)) for p in selected_ids)})"
 
 
-def _raw_dates(period: str) -> str:
-    s, e = _rs_date_window(period)
+def _raw_dates(period: str, days: int | None = None) -> str:
+    """"Close Date" clause for the Time Period, or (days) the last N days up to the latest close."""
+    s, e = window_dates(days, period) if days else _rs_date_window(period)
     return "TRUE" if s is None else f"\"Close Date\" >= '{s.date()}' AND \"Close Date\" <= '{e.date()}'"
 
 
 def investor_yield(filters: dict, period: str, boundary: str,
-                   selected_ids: list[int] | None = None) -> dict:
+                   selected_ids: list[int] | None = None, days: int | None = None) -> dict:
     """Rental Yield & Cash Flow card: median sale price, rent, tax and HOA per
     bedroom group (and for all homes) in the Time Period. The yields and the
     cash flow are computed in the browser from these and the user's inputs.
     """
-    key = _cache_key("inv-yield", filters, period, boundary, selected_ids)
+    key = _cache_key("inv-yield", filters, period, boundary, selected_ids, days)
     hit = _cache_get(key)
     if hit is not None:
         return hit
-    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
+    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period, days)
     sale_rows = fd.sql_rows(" ".join(f"""
         SELECT GROUPING({_BED_SQL}) AS tot, {_BED_SQL} AS g, count(*)::int AS n,
           median("Close Price") AS price, median("SF") AS sf,
@@ -1833,18 +1837,18 @@ def investor_yield(filters: dict, period: str, boundary: str,
 
 
 def deal_finder(filters: dict, period: str, boundary: str,
-                selected_ids: list[int] | None = None, limit: int = 10) -> dict:
+                selected_ids: list[int] | None = None, limit: int = 10, days: int | None = None) -> dict:
     """Deal Finder card: listings for sale now whose asking $/sqft is furthest
     below the median sold $/sqft of their own area (same boundary, same
     filters, sold in the Time Period)."""
-    key = _cache_key("deals", filters, period, boundary, selected_ids, limit)
+    key = _cache_key("deals", filters, period, boundary, selected_ids, limit, days)
     hit = _cache_get(key)
     if hit is not None:
         return hit
     col = _group_col(boundary)
     if not col:
         return {"status": "nodata", "message": "Deal Finder is not available for this boundary."}
-    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period)
+    area, dates = _raw_area(boundary, selected_ids), _raw_dates(period, days)
     lp = '"Original List Price"'
     bench = (f'SELECT {col} AS pid, median("Close Price" / "SF") AS psf, count(*)::int AS bn FROM sales '
              f'WHERE {col} IS NOT NULL AND {area} AND {dates} AND "Close Price" > 0 AND "SF" >= 400 '

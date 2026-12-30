@@ -31,6 +31,8 @@
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
     healthDays: 90,
     stpDays: 90,            // Sales · Tax · Rent's own window (or 'period')
+    yieldDays: 365,         // Rental Yield & Cash Flow's own window
+    dealDays: 365,          // Deal Finder's benchmark window
     tsGrain: '',                 // Time Series grain ('' = the period's default)              // Market Health window (Real_Stat default)
     scaleOn: true,               // colour by value by default (solid blue said little)
     autoScale: true,
@@ -813,6 +815,8 @@
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
     params.set('stpDays', String(state.stpDays));
+    params.set('yieldDays', String(state.yieldDays));
+    params.set('dealDays', String(state.dealDays));
     let data;
     try {
       data = await api('/api/report', params, { timeout: REPORT_TIMEOUT_MS });
@@ -858,20 +862,55 @@
    *  the last close date, or the report's whole Time Period; sale or rental
    *  model by the metric on the map. Sales · Tax · Rent has the same choice. */
   const CARD_WINDOWS = [30, 60, 90, 180, 'period'];
+  // Rental Yield and Deal Finder need more sales for their medians.
+  const LONG_WINDOWS = [90, 180, 365, 'period'];
   const HEALTH_DAYS = CARD_WINDOWS;
   const normWindow = (v) => (v === 'period' ? 'period' : Number(v));
-  const windowLabel = (w) => (w === 'period' ? 'Whole close period' : `Last ${w} days`);
+  const windowLabel = (w) => (w === 'period' ? 'Whole close period' : w === 365 ? 'Last 12 months' : `Last ${w} days`);
+  const WINDOW_KINDS = {
+    health: { key: 'healthDays', attr: 'data-health-days', name: 'Market Health', opts: CARD_WINDOWS },
+    stp: { key: 'stpDays', attr: 'data-stp-days', name: 'Sales · Tax · Rent', opts: CARD_WINDOWS },
+    yield: { key: 'yieldDays', attr: 'data-card-days="yield"', name: 'Rental Yield', opts: LONG_WINDOWS },
+    deals: { key: 'dealDays', attr: 'data-card-days="deals"', name: 'Deal Finder', opts: LONG_WINDOWS },
+  };
   const fmtIsoDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
   /** The Period dropdown of a card with its own window ('health' or 'stp'). */
   function windowSelect(kind) {
-    const cur = kind === 'health' ? state.healthDays : state.stpDays;
-    const attr = kind === 'health' ? 'data-health-days' : 'data-stp-days';
-    const name = kind === 'health' ? 'Market Health' : 'Sales · Tax · Rent';
+    const k = WINDOW_KINDS[kind];
+    const cur = state[k.key];
     return `<label class="health-days">Period
-      <select ${attr} aria-label="${name} period">
-        ${CARD_WINDOWS.map((d) => `<option value="${d}"${d === cur ? ' selected' : ''}>${windowLabel(d)}</option>`).join('')}
+      <select ${k.attr} aria-label="${k.name} period">
+        ${k.opts.map((d) => `<option value="${d}"${d === cur ? ' selected' : ''}>${windowLabel(d)}</option>`).join('')}
       </select></label>`;
+  }
+
+  /** The dropdown and the dates line of a card with its own window. */
+  function windowHead(kind, d, what) {
+    const w = d && d.window != null ? d.window : state[WINDOW_KINDS[kind].key];
+    const span = d && d.start && d.end ? `${fmtIsoDay(d.start)} – ${fmtIsoDay(d.end)}` : periodLabel(state.period);
+    return `${windowSelect(kind)}<div class="health-sub" title="${escapeHtml(windowTitle(w))}">${what} · ${escapeHtml(span)}</div>`;
+  }
+
+  /** Rental Yield / Deal Finder: changing the Period refreshes only that card. */
+  async function setCardDays(card, days) {
+    const k = WINDOW_KINDS[card];
+    const d = normWindow(days);
+    if (!k || !k.opts.includes(d) || d === state[k.key]) return;
+    state[k.key] = d;
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('selected', selectedIds().join('|'));
+    params.set('card', card);
+    params.set('days', String(d));
+    try {
+      const res = await api('/api/report-card', params, { timeout: REPORT_TIMEOUT_MS });
+      if (card === 'yield') { state.lastYield = res.data; renderRentalYield(); }
+      else { state.lastDeals = res.data; renderDeals(); }
+      refreshMapWindows();
+    } catch (err) {
+      toast(`Could not update ${k.name}.`);
+    }
   }
   function healthDaysSelect() { return windowSelect('health'); }
 
@@ -1543,8 +1582,9 @@
     const host = $('#rental-yield');
     if (!host) return;
     const d = state.lastYield;
+    const head = windowHead('yield', d, 'Sales and rentals');
     if (!d || d.status !== 'ok') {
-      host.innerHTML = '<div class="empty-state">Not enough sales and rentals in this selection to estimate a yield.</div>';
+      host.innerHTML = `${head}<div class="empty-state">Not enough sales and rentals in this period to estimate a yield. Try a longer Period.</div>`;
       return;
     }
     const groups = d.groups;
@@ -1604,8 +1644,8 @@
           <td>${k ? pct(k.gross) : '—'}</td><td>${k ? pct(k.net) : '—'}</td>
           <td style="${k ? tone(k.cf) : ''}">${k ? `${k.cf < 0 ? '−' : '+'}${m(Math.abs(k.cf))}` : '—'}</td></tr>`;
       }).join('')}</tbody></table>`;
-    host.innerHTML = `${seg}${body}${table}
-      <div class="footnote">Median sale price and median rent of homes sold and leased in the selected Time Period, with the same filters. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
+    host.innerHTML = `${head}${seg}${body}${table}
+      <div class="footnote">Median sale price and median rent of homes sold and leased in the Period chosen above (${escapeHtml(windowLabel(d.window != null ? d.window : state.yieldDays).toLowerCase())}), with the same filters. Tax is the median tax bill (or the median tax rate × price when bills are missing); HOA is the median fee per month. Mortgage: 30-year fixed. Cash needed: down payment + ${INV_DEFAULTS.closing}% closing costs. Net yield is before the mortgage (a cap rate). Estimates only — not financial advice.</div>`;
     wireRentalYield(host);
   }
 
@@ -1630,8 +1670,9 @@
     const host = $('#deal-finder');
     if (!host) return;
     const d = state.lastDeals;
+    const head = windowHead('deals', d, 'Area medians from sales');
     if (!d || d.status !== 'ok') {
-      host.innerHTML = `<div class="empty-state">${escapeHtml((d && d.message) || 'No deals found.')}</div>`;
+      host.innerHTML = `${head}<div class="empty-state">${escapeHtml((d && d.message) || 'No deals found.')}</div>`;
       return;
     }
     const noBench = d.listed - d.checked;
@@ -1644,13 +1685,13 @@
         <td class="num"><span class="deal-badge">−${(x.discount * 100).toFixed(0)}%</span></td>
         <td class="num">${x.dom != null ? `${Math.round(x.dom)}d` : '—'}${x.yearBuilt ? `<div class="deal-sub">built ${Math.round(x.yearBuilt)}</div>` : ''}</td>
       </tr>`).join('');
-    host.innerHTML = `
+    host.innerHTML = `${head}
       <div class="deal-sum"><b>${d.below.toLocaleString()}</b> of <b>${d.checked.toLocaleString()}</b> homes for sale are priced below their area's median sold $/sqft. The ${d.deals.length} furthest below:</div>
       <table class="deal-table">
         <thead><tr><th></th><th>Listing</th><th class="num">Asking</th><th class="num">$/sqft</th><th class="num">Below</th><th class="num">Listed</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <div class="footnote">Asking price per sqft vs the median sold price per sqft in the same area (current boundary, same filters, sold in the selected Time Period, at least ${d.minBench} sales). Listings more than ${Math.round(d.maxDiscount * 100)}% below are left out as likely data errors${noBench > 0 ? `; ${noBench.toLocaleString()} listings are in areas with too few sales to compare` : ''}. A low price per sqft can also mean needed repairs, a small lot or a manufactured home — check before acting. Click a listing to see it on the map.</div>`;
+      <div class="footnote">Asking price per sqft vs the median sold price per sqft in the same area (current boundary, same filters, sold in the Period chosen above, at least ${d.minBench} sales). Listings more than ${Math.round(d.maxDiscount * 100)}% below are left out as likely data errors${noBench > 0 ? `; ${noBench.toLocaleString()} listings are in areas with too few sales to compare` : ''}. A low price per sqft can also mean needed repairs, a small lot or a manufactured home — check before acting. Click a listing to see it on the map.</div>`;
     wireDeals(host);
   }
 
@@ -2359,6 +2400,12 @@
     if (stp) stp.addEventListener('change', (e) => {
       if (e.target.matches('[data-stp-days]')) setStpDays(e.target.value);
     });
+    ['#rental-yield', '#deal-finder'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.addEventListener('change', (e) => {
+        if (e.target.matches('[data-card-days]')) setCardDays(e.target.dataset.cardDays, e.target.value);
+      });
+    });
   }
 
   function initScale() {
@@ -2622,6 +2669,8 @@
       ['Minimum properties', `${minCount()} per area to be colored`],
       ['Market health period', esc(state.healthDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.healthDays} days before the latest sale`)],
       ['Sales · tax · rent period', esc(state.stpDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.stpDays} days before the latest sale`)],
+      ['Rental yield period', esc(state.yieldDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `${windowLabel(state.yieldDays)} before the latest sale`)],
+      ['Deal finder period', esc(state.dealDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `${windowLabel(state.dealDays)} of sales for the area medians`)],
       ['Records in report', esc($('#report-rows').textContent || '')],
     ];
     const tiles = pdfKeyNumbers();
@@ -3833,6 +3882,7 @@
     body.addEventListener('change', (e) => {
       if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
       if (e.target.matches('[data-stp-days]')) setStpDays(e.target.value);
+      if (e.target.matches('[data-card-days]')) setCardDays(e.target.dataset.cardDays, e.target.value);
       if (e.target.matches('[data-fc-sort]')) onComparisonSort(e.target);
     });
     win.append(head, body);
