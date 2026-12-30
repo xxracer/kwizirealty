@@ -34,7 +34,6 @@ then redeploy.
       wording of the verification / password-reset emails.
 - [ ] Legal review of `/terms` and `/privacy` by counsel (now Kwizi Rent LLC dba
       Kwizi Realty, LLC, version 2026-12-26).
-- [ ] TREC: as a licensed brokerage, the site footer needs links to the
-      "Information About Brokerage Services" (IABS, form IABS 1-1, filled in with
-      the broker's details) and the TREC "Consumer Protection Notice".
+- [x] TREC (22 TAC §531.20): footer links to the broker's IABS and the Consumer
+      Protection Notice, via /iabs and /consumer-protection-notice (URLs in server.py).
 - [ ] Check HAR's MLS data display / attribution rules for the sales data.

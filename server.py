@@ -877,6 +877,28 @@ def contact_page(request: Request):
     return _page(request, "contact.html", topics=accounts.CONTACT_TOPICS)
 
 
+# ── TREC notices (22 TAC §531.20) ────────────────────────────────────────────
+# The homepage must link to the broker's completed IABS form and to TREC's
+# Consumer Protection Notice. The templates link only to these two routes, so
+# to change a document, change the URL here. Both are the broker's forms on HAR.
+TREC_IABS_URL = "https://members.har.com/mhf/terms/dispBrokerInfo.cfm?sitetype=bkr&cid=991828"
+TREC_CPN_URL = "https://content.harstatic.com/pdf/TREC_CPN.pdf"
+
+
+@app.get("/iabs")
+def iabs_notice():
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(TREC_IABS_URL, status_code=302)
+
+
+@app.get("/consumer-protection-notice")
+def consumer_protection_notice():
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(TREC_CPN_URL, status_code=302)
+
+
 @app.get("/account", response_class=HTMLResponse)
 def account_page(request: Request):
     return templates.TemplateResponse(
