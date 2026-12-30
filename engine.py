@@ -333,6 +333,34 @@ def first_date():
     return _ref_date["first"]
 
 
+CARD_WINDOW_DAYS = (30, 60, 90, 180)   # the Sales · Tax · Rent / Market Health choices
+DEFAULT_CARD_WINDOW_DAYS = 90
+
+
+def window_dates(days: int | None, period: str) -> tuple:
+    """(start, end) datetimes of a card window: the last `days` days up to the
+    last close date, or (days 0/None) the report's whole Time Period."""
+    ref = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
+    if days:
+        return ref - timedelta(days=int(days)), ref
+    win = period_window(period, ref)
+    if win["startTs"] is not None:
+        start = datetime.fromtimestamp(win["startTs"] / 1000, tz=timezone.utc).replace(tzinfo=None)
+        return start, ref
+    if win["datasetYearMin"] is not None:
+        y0, y1 = int(win["datasetYearMin"]), int(win["datasetYearMax"] or win["datasetYearMin"])
+        return datetime(y0, 1, 1), min(ref, datetime(y1, 12, 31))
+    return (first_date() or ref.replace(year=ref.year - 5)), ref
+
+
+def _days_sql(days: int) -> str:
+    """close_date_ts clause for the last `days` days, ending (inclusive) on the last close date."""
+    start, end = window_dates(days, "")
+    start_ms = int(start.replace(tzinfo=timezone.utc).timestamp() * 1000)
+    end_ms = int((end + timedelta(days=1)).replace(tzinfo=timezone.utc).timestamp() * 1000) - 1
+    return f"close_date_ts >= {start_ms} AND close_date_ts <= {end_ms}"
+
+
 def _period_sql(period: str) -> str:
     """The period clause — rolling windows anchored on the last close date,
     calendar-year buckets on dataset_year."""
@@ -1616,10 +1644,12 @@ def area_stats(
     period: str,
     selected_ids: list[int] | None = None,
     boundary: str = "subdivisions",
+    days: int | None = None,
 ) -> dict:
-    """The report's row-level stats for a selection (or everything)."""
+    """The report's row-level stats for a selection (or everything).
+    `days`: only the last N days up to the last close date, instead of `period`."""
     where, _ = _filter_sql(filters)
-    per = _period_sql(period)
+    per = _days_sql(days) if days else _period_sql(period)
     if per:
         where += f" AND {per}"
     col = _group_col(boundary)
@@ -2028,17 +2058,19 @@ def market_health(
     selected_ids: list[int] | None = None,
     metric: str | None = None,
     days: int = DEFAULT_MARKET_HEALTH_DAYS,
+    period: str | None = None,
 ) -> dict | None:
     """Market Health exactly as Real_Stat.py computes it.
 
     `selected_ids` None = every area (the report with nothing selected;
     Real_Stat always has a selection). [] or nothing in range → None.
+    `days` 0 with a `period`: the window is the report's whole Time Period.
     """
-    from datetime import timedelta
-
     if selected_ids is not None and not selected_ids:
         return None
-    days = int(days) if int(days or 0) in MARKET_HEALTH_DAYS else DEFAULT_MARKET_HEALTH_DAYS
+    whole = not days and bool(period)
+    if not whole:
+        days = int(days) if int(days or 0) in MARKET_HEALTH_DAYS else DEFAULT_MARKET_HEALTH_DAYS
     rental = metric in RENTAL_HEALTH_METRICS
     tbl, active_tbl = ("rentals", "current_rentals") if rental else ("sales", "current_sales")
 
@@ -2057,8 +2089,9 @@ def market_health(
     # inputs, so a filter no longer inflates Months of Inventory.
     active_pf = _rs_prop_sql(filters, rental, '"Original List Price"')
 
-    e = reference_date().replace(hour=0, minute=0, second=0, microsecond=0)
-    s = e - timedelta(days=days)
+    s, e = window_dates(0 if whole else days, period or "")
+    if whole:
+        days = max(1, (e - s).days)
     s_prev, e_prev = s - timedelta(days=365), e - timedelta(days=365)
 
     def _dates(a, b):
@@ -2128,6 +2161,7 @@ def market_health(
         "color": color,
         "marketType": "rental" if rental else "sale",
         "days": days,
+        "window": "period" if whole else days,
         "start": s.strftime("%Y-%m-%d"),
         "end": e.strftime("%Y-%m-%d"),
         "metrics": {k: round(v, 1) for k, v in scores.items()},

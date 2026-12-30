@@ -415,12 +415,26 @@ def api_tiles(name: str, request: Request):
 
 # ── report ───────────────────────────────────────────────────────────────────
 
-def _health_days(q) -> int:
+def _window_days(q, name: str) -> int:
+    """A card's window: 30/60/90/180 days, or 0 = the report's whole Time Period ("period")."""
+    raw = str(q.get(name) or "").strip().lower()
+    if raw == "period":
+        return 0
     try:
-        days = int(q.get("healthDays") or engine.DEFAULT_MARKET_HEALTH_DAYS)
+        days = int(raw or engine.DEFAULT_CARD_WINDOW_DAYS)
     except (TypeError, ValueError):
-        days = engine.DEFAULT_MARKET_HEALTH_DAYS
-    return days if days in engine.MARKET_HEALTH_DAYS else engine.DEFAULT_MARKET_HEALTH_DAYS
+        days = engine.DEFAULT_CARD_WINDOW_DAYS
+    return days if days in engine.CARD_WINDOW_DAYS else engine.DEFAULT_CARD_WINDOW_DAYS
+
+
+def _health_days(q) -> int:
+    return _window_days(q, "healthDays")
+
+
+def _sales_window(stats: dict, days: int, period: str) -> dict:
+    """Sales · Tax · Rent card: its Sold / Rented / Tax figures, labelled with their window."""
+    start, end = engine.window_dates(days, period)
+    return {**stats, "window": days or "period", "start": start.strftime("%Y-%m-%d"), "end": end.strftime("%Y-%m-%d")}
 
 
 @app.get("/api/market-health")
@@ -428,6 +442,7 @@ def api_market_health(
     request: Request,
     boundary: str = DEFAULT_BOUNDARY,
     metric: str = DEFAULT_METRIC,
+    period: str = DEFAULT_PERIOD,
 ):
     """Just the Market Health card (its own period selector refreshes only it)."""
     q = request.query_params
@@ -437,7 +452,24 @@ def api_market_health(
     poly_ids = _report_selection(q)
     selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
     return JSONResponse({"marketHealth": engine.market_health(
-        filters, boundary, selection, metric, _health_days(q))})
+        filters, boundary, selection, metric, _health_days(q), period=period)})
+
+
+@app.get("/api/sales-tax-rent")
+def api_sales_tax_rent(
+    request: Request,
+    boundary: str = DEFAULT_BOUNDARY,
+    period: str = DEFAULT_PERIOD,
+):
+    """Just the Sold / Rented / Tax figures of the Sales · Tax · Rent card (its own window selector)."""
+    q = request.query_params
+    filters = _filters_from_query(q)
+    boundary = _allowed_boundary(request, boundary)
+    poly_ids = _report_selection(q)
+    selection = engine.valid_poly_ids(boundary, poly_ids) if poly_ids else None
+    days = _window_days(q, "stpDays")
+    stats = engine.area_stats(filters, period, selection, boundary, days=days or None)
+    return JSONResponse({"salesWindow": _sales_window(stats, days, period)})
 
 
 @app.get("/api/forecast")
@@ -559,7 +591,11 @@ def api_report(
         # Market Health has its own window (last N days, as in Real_Stat),
         # independent of the report's period.
         f_health = pool.submit(engine.market_health, filters, boundary, selection, metric,
-                               _health_days(q))
+                               _health_days(q), period)
+        # Sales · Tax · Rent: Sold / Rented / Tax over the card's own window
+        # (default the last 90 days); "period" reuses the report's stats.
+        stp_days = _window_days(q, "stpDays")
+        f_window = pool.submit(engine.area_stats, filters, period, selection, boundary, stp_days) if stp_days else None
         # The forecast always uses the FULL uploaded history (a 5-year trend
         # cannot be fitted on a single month), and the grouped bars show every
         # month of every uploaded year.
@@ -571,6 +607,7 @@ def api_report(
         deals = f_deals.result()
         years = f_years.result()
         health = f_health.result()
+        window_stats = f_window.result() if f_window else stats
         series_all = f_series_all.result()
         monthly = f_monthly.result()
 
@@ -586,6 +623,7 @@ def api_report(
 
     return JSONResponse({
         "stats": stats,
+        "salesWindow": _sales_window(window_stats, stp_days, period),
         "current": current,
         "rentalYield": rental_yield,
         "deals": deals,

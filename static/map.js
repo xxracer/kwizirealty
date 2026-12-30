@@ -30,6 +30,7 @@
     draft: JSON.parse(JSON.stringify(B.defaultFilters)),
     applied: JSON.parse(JSON.stringify(B.defaultFilters)),
     healthDays: 90,
+    stpDays: 90,            // Sales · Tax · Rent's own window (or 'period')
     tsGrain: '',                 // Time Series grain ('' = the period's default)              // Market Health window (Real_Stat default)
     scaleOn: true,               // colour by value by default (solid blue said little)
     autoScale: true,
@@ -811,6 +812,7 @@
     params.set('metric', state.metric);
     params.set('selected', selectedIds().join('|'));
     params.set('healthDays', String(state.healthDays));
+    params.set('stpDays', String(state.stpDays));
     let data;
     try {
       data = await api('/api/report', params, { timeout: REPORT_TIMEOUT_MS });
@@ -821,7 +823,9 @@
     }
     state.lastReportData = data;                     // the PDF cover's key numbers
     renderMarketHealth(data.marketHealth);
-    renderSalesTaxRent(data.stats, data.current);
+    state.lastCurrent = data.current;
+    state.lastSalesWindow = data.salesWindow || data.stats;
+    renderSalesTaxRent(state.lastSalesWindow, data.current);
     loadMarketOverview();
     state.lastYield = data.rentalYield; renderRentalYield();
     state.lastDeals = data.deals; renderDeals();
@@ -851,15 +855,31 @@
   }
 
   /** Market Health — Real_Stat's model: last N days (30/60/90/180) before
-   *  the last close date, whatever the report's period; sale or rental model
-   *  by the metric on the map. */
-  const HEALTH_DAYS = [30, 60, 90, 180];
+   *  the last close date, or the report's whole Time Period; sale or rental
+   *  model by the metric on the map. Sales · Tax · Rent has the same choice. */
+  const CARD_WINDOWS = [30, 60, 90, 180, 'period'];
+  const HEALTH_DAYS = CARD_WINDOWS;
+  const normWindow = (v) => (v === 'period' ? 'period' : Number(v));
+  const windowLabel = (w) => (w === 'period' ? 'Whole close period' : `Last ${w} days`);
+  const fmtIsoDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
-  function healthDaysSelect() {
+  /** The Period dropdown of a card with its own window ('health' or 'stp'). */
+  function windowSelect(kind) {
+    const cur = kind === 'health' ? state.healthDays : state.stpDays;
+    const attr = kind === 'health' ? 'data-health-days' : 'data-stp-days';
+    const name = kind === 'health' ? 'Market Health' : 'Sales · Tax · Rent';
     return `<label class="health-days">Period
-      <select data-health-days aria-label="Market Health period">
-        ${HEALTH_DAYS.map((d) => `<option value="${d}"${d === state.healthDays ? ' selected' : ''}>Last ${d} days</option>`).join('')}
+      <select ${attr} aria-label="${name} period">
+        ${CARD_WINDOWS.map((d) => `<option value="${d}"${d === cur ? ' selected' : ''}>${windowLabel(d)}</option>`).join('')}
       </select></label>`;
+  }
+  function healthDaysSelect() { return windowSelect('health'); }
+
+  /** "Sep 2, 2026 – Dec 1, 2026" plus a hint on what the window is. */
+  function windowTitle(w) {
+    return w === 'period'
+      ? `The report's Time Period (${periodLabel(state.period)}).`
+      : `The last ${w} days before the latest close date, whatever the report's Time Period.`;
   }
 
   function renderMarketHealth(h) {
@@ -882,7 +902,7 @@
     ].filter((r2) => r2[1] !== null);
     $('#market-health').innerHTML = `
       ${healthDaysSelect()}
-      <div class="health-sub" title="Always the last ${h.days} days before the latest close date, regardless of the report's Time Period.">
+      <div class="health-sub" title="${escapeHtml(windowTitle(h.window === 'period' ? 'period' : h.days))}">
         ${rental ? 'Rental' : 'Sale'} market · ${fmtDay(h.start)} – ${fmtDay(h.end)}
       </div>
       <div class="gauge-wrap">
@@ -902,7 +922,7 @@
 
   /** Changing the Market Health period refreshes only that card. */
   async function setHealthDays(days) {
-    const d = Number(days);
+    const d = normWindow(days);
     if (!HEALTH_DAYS.includes(d) || d === state.healthDays) return;
     state.healthDays = d;
     const params = filterQuery();
@@ -916,6 +936,26 @@
       refreshMapWindows();
     } catch (err) {
       toast('Could not update Market Health.');
+    }
+  }
+
+  /** Changing the Sales · Tax · Rent period refreshes only that card (its
+   *  listings on the market now do not depend on it). */
+  async function setStpDays(days) {
+    const d = normWindow(days);
+    if (!CARD_WINDOWS.includes(d) || d === state.stpDays) return;
+    state.stpDays = d;
+    const params = filterQuery();
+    params.set('boundary', state.boundary);
+    params.set('selected', selectedIds().join('|'));
+    params.set('stpDays', String(d));
+    try {
+      const data = await api('/api/sales-tax-rent', params, { timeout: REPORT_TIMEOUT_MS });
+      state.lastSalesWindow = data.salesWindow;
+      renderSalesTaxRent(data.salesWindow, state.lastCurrent);
+      refreshMapWindows();
+    } catch (err) {
+      toast('Could not update Sales · Tax · Rent.');
     }
   }
 
@@ -986,11 +1026,15 @@
           ${row('Annualized Rent', `${money((cr.medianRent || 0) * 12)}/yr`)}
           ${row('Listings', compact(cr.count))}
         </div>`);
+    const w = s && s.window != null ? s.window : 'period';
+    const span = s && s.start && s.end ? `${fmtIsoDay(s.start)} – ${fmtIsoDay(s.end)}` : periodLabel(state.period);
     $('#sales-tax-rent').innerHTML = `
+      ${windowSelect('stp')}
+      <div class="health-sub" title="${escapeHtml(windowTitle(w))}">Sold, Rented and Tax · ${escapeHtml(span)}</div>
       <div class="report-grid stp-grid">
         ${sales}${forSale}${rent}${forRent}${tax}
       </div>
-      <div class="footnote">Sold and Rented: closings in the selected Time Period. For Sale and For Rent: listings on the market now (list prices, same filters, any period). Rented values are real lease medians, never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
+      <div class="footnote">Sold, Rented and Tax: closings in the Period chosen above (${escapeHtml(windowLabel(w).toLowerCase())}). For Sale and For Rent: listings on the market now (list prices, same filters, any period). Rented values are real lease medians, never estimates. Tax figures are merged by MLS number. Click a panel to enlarge it; click it again to shrink it.</div>`;
     // Clicking a panel only enlarges it, for reading; it changes nothing else
     // (it used to recolour the map, which re-ran every other card).
     const host = $('#sales-tax-rent');
@@ -2311,6 +2355,10 @@
     if (host) host.addEventListener('change', (e) => {
       if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
     });
+    const stp = $('#sales-tax-rent');
+    if (stp) stp.addEventListener('change', (e) => {
+      if (e.target.matches('[data-stp-days]')) setStpDays(e.target.value);
+    });
   }
 
   function initScale() {
@@ -2572,7 +2620,8 @@
       ['Other filters', filters.length ? filters.map(([k, v]) => `<b>${esc(k)}:</b> ${esc(v)}`).join('<br/>') : 'None (all homes that match the above)'],
       ['Color range', esc(scaleText) + (state.reverse ? ' (colors reversed)' : '')],
       ['Minimum properties', `${minCount()} per area to be colored`],
-      ['Market health window', `Last ${state.healthDays} days before the latest sale`],
+      ['Market health period', esc(state.healthDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.healthDays} days before the latest sale`)],
+      ['Sales · tax · rent period', esc(state.stpDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.stpDays} days before the latest sale`)],
       ['Records in report', esc($('#report-rows').textContent || '')],
     ];
     const tiles = pdfKeyNumbers();
@@ -2600,8 +2649,8 @@
         <h2 class="pc-h">How to read this report</h2>
         <ul>
           <li><b>Houston market overview</b> — mortgage rates and Houston-wide indicators, the same for every report.</li>
-          <li><b>Market health</b> — 0 to 100 from months of inventory, days on market, sale-to-list ratio and volume trend: low favors buyers, high favors sellers.</li>
-          <li><b>Sales · tax · rent</b> — what sold and rented in these areas in the time period, and what is listed now.</li>
+          <li><b>Market health</b> — 0 to 100 from months of inventory, days on market, sale-to-list ratio and volume trend over its own period: low favors buyers, high favors sellers.</li>
+          <li><b>Sales · tax · rent</b> — what sold and rented in these areas in the card's own period (see Report setup), and what is listed now.</li>
           <li><b>Rental yield &amp; cash flow</b> — a typical home bought at the median price and rented at the median rent.</li>
           <li><b>Deal finder</b> — homes for sale priced furthest below their area's median sold price per sq ft.</li>
           <li><b>Time series, month comparison, forecast</b> — how prices moved, and where the trend points. Forecasts are estimates.</li>
@@ -3783,6 +3832,7 @@
     });
     body.addEventListener('change', (e) => {
       if (e.target.matches('[data-health-days]')) setHealthDays(e.target.value);
+      if (e.target.matches('[data-stp-days]')) setStpDays(e.target.value);
       if (e.target.matches('[data-fc-sort]')) onComparisonSort(e.target);
     });
     win.append(head, body);
