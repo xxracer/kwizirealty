@@ -278,6 +278,45 @@
   .chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .6rem; border-radius: 9999px; font-size: .7rem; font-weight: 500; background: rgba(59,130,246,.15); color: var(--t-blue-300); }
   .chip.owner { background: rgba(168,85,247,.2); color: var(--t-purple-300); }
   .chip button { background: none; border: none; color: inherit; cursor: pointer; opacity: .8; }
+  /* Accounts & Costs */
+  .acc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; margin-bottom: 1rem; }
+  .acc-tile { background: var(--surface); border: 1px solid var(--border); border-radius: .9rem; padding: .8rem .9rem; }
+  .acc-tile .k { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-muted); font-weight: 700; }
+  .acc-tile .v { font-size: 1.5rem; font-weight: 800; color: var(--fg-strong); line-height: 1.2; }
+  .acc-tile .s { font-size: .7rem; color: #6b7280; }
+  .acc-bar { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-bottom: .75rem; }
+  .acc-bar #acc-q { flex: 1; min-width: 14rem; }
+  .acc-bar select { width: auto; }
+  .acc-wrap { overflow-x: auto; }
+  .acc-table td { vertical-align: top; }
+  .acc-table td, .acc-table th, .cost-table td, .cost-table th { white-space: nowrap; }
+  .acc-table td:first-child { white-space: normal; min-width: 14rem; }
+  .acc-actions { display: flex; gap: .3rem; justify-content: flex-end; }
+  .btn.sm { padding: .3rem .55rem; font-size: .7rem; }
+  .chip.good { background: rgba(16,185,129,.15); color: var(--t-green, #10b981); }
+  .chip.warn { background: rgba(245,158,11,.15); color: #d97706; }
+  .chip.bad { background: rgba(244,63,94,.15); color: var(--t-rose, #f43f5e); }
+  .acc-note { font-size: .74rem; line-height: 1.5; margin: .75rem 0 0; }
+  .cost-chart-wrap { position: relative; margin-bottom: .75rem; }
+  .cost-chart { position: relative; width: 100%; }
+  .cc-grid { stroke: rgb(var(--ink) / .08); stroke-width: 1; }
+  .cc-tick { fill: var(--fg-muted); font-size: 11px; }
+  .cc-line { fill: none; stroke: #338ced; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .cc-dot { fill: #338ced; stroke: var(--surface); stroke-width: 2; }
+  html[data-theme="day"] .cc-line { stroke: #257de0; }
+  html[data-theme="day"] .cc-dot { fill: #257de0; }
+  .cc-cross { stroke: rgb(var(--ink) / .3); stroke-width: 1; stroke-dasharray: 3 3; }
+  .cc-tip { position: absolute; z-index: 5; pointer-events: none; min-width: 200px; max-width: 230px; padding: .5rem .65rem; border-radius: .5rem;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: 0 10px 24px rgba(0,0,0,.35); font-size: .74rem; line-height: 1.45; color: var(--fg); }
+  .cost-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: .75rem; }
+  .cost-group { border: 1px solid var(--border); border-radius: .75rem; padding: .6rem .8rem .8rem; margin: 0; }
+  .cost-group legend { font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; color: var(--fg-muted); padding: 0 .3rem; }
+  .cost-group label { display: flex; justify-content: space-between; gap: .6rem; align-items: center; font-size: .74rem; padding: .22rem 0; }
+  .cost-group label > span:first-child { color: var(--fg); }
+  .cost-in { display: inline-flex; align-items: center; gap: .3rem; flex: none; }
+  .cost-in input { width: 6.5rem; padding: .25rem .4rem; font-size: .74rem; text-align: right; }
+  .cost-in em { font-style: normal; font-size: .66rem; color: #6b7280; width: 4.6rem; }
+
   .chip button:hover { opacity: 1; }
   .toast-cms { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 9999; padding: .75rem 1rem; border-radius: .75rem; font-size: .8rem; font-weight: 500; box-shadow: 0 10px 25px rgba(0,0,0,.4); }
   .toast-cms.success { background: #059669; color: #fff; }
@@ -935,8 +974,76 @@
         <div id="msg-list"><div class="card2">Loading…</div></div>
       </section>
 
+      <!-- ACCOUNTS (admins): every sign-in account, its activity, suspend / restore -->
+      <section id="view-accounts" class="hidden">
+        <div class="acc-tiles" id="acc-tiles"></div>
+        <div class="card2">
+          <div class="acc-bar">
+            <input id="acc-q" type="text" placeholder="Search name, email or username…" autocomplete="off"/>
+            <select id="acc-filter">
+              <option value="all">All accounts</option>
+              <option value="activated">Activated (email verified)</option>
+              <option value="pending">Not activated yet</option>
+              <option value="active30">Active in the last 30 days</option>
+              <option value="suspended">Suspended</option>
+            </select>
+            <button class="btn ghost" id="acc-refresh" type="button">Refresh</button>
+          </div>
+          <div class="acc-wrap">
+            <table class="tbl acc-table">
+              <thead><tr><th>Account</th><th>Status</th><th>Joined</th><th>Last sign-in</th><th>Last active</th>
+                <th title="Ressy messages · reports · PDF exports · saved areas">This month <span class="muted">(all time)</span></th><th>Actions</th></tr></thead>
+              <tbody id="acc-list"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+            </table>
+          </div>
+          <p class="muted acc-note">Activated = the email address is verified (needed for Ressy, saved areas and every boundary).
+            <b>Suspend</b> blocks sign-in and ends every session at once (undo with <b>Restore</b>).
+            <b>Sign out</b> ends the sessions only. <b>Delete</b> removes the sign-in, profile, saved areas and activity for good.
+            Activity is counted from December 31, 2026, when this page was added.</p>
+        </div>
+      </section>
+
+      <!-- COSTS (admins): measured usage and the projected monthly cost -->
+      <section id="view-costs" class="hidden">
+        <div class="card2">
+          <h3>Measured</h3>
+          <div id="cost-measured" class="muted">Loading…</div>
+        </div>
+        <div class="card2">
+          <h3>Monthly cost as members grow</h3>
+          <div class="cost-chart-wrap"><div id="cost-chart" class="cost-chart"></div></div>
+          <div class="acc-wrap"><table class="tbl cost-table" id="cost-table"></table></div>
+          <p class="muted acc-note" id="cost-note"></p>
+        </div>
+        <div class="card2">
+          <div class="acc-bar" style="justify-content:space-between">
+            <h3 style="margin:0">Prices and assumptions</h3>
+            <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+              <label class="muted" style="font-size:.75rem;display:flex;gap:.35rem;align-items:center"><input type="checkbox" id="cost-use-measured"/> Use the measured averages</label>
+              <button class="btn ghost" id="cost-reset" type="button">Defaults</button>
+              <button class="btn" id="cost-save" type="button">Save</button>
+            </div>
+          </div>
+          <p class="muted acc-note">Prices are editable estimates checked on December 31, 2026. Confirm them on each provider's pricing page and against your invoices; the projection updates as you type.</p>
+          <div id="cost-inputs" class="cost-inputs"></div>
+        </div>
+      </section>
+
       <!-- SETTINGS (every signed-in user) -->
       <section id="view-settings" class="hidden">
+        <div class="card2" id="ga-card" hidden>
+          <div class="settings-row">
+            <div>
+              <h4>Google Analytics</h4>
+              <p>The GA4 measurement ID of the website's data stream (Analytics → Admin → Data streams). Leave it empty for no analytics.
+                Google signals and ad personalization stay off, and the CMS is never tracked.</p>
+            </div>
+            <div style="display:flex;gap:.5rem;align-items:center">
+              <input id="ga-id" type="text" placeholder="G-XXXXXXXXXX" style="width:11rem;text-transform:uppercase" autocomplete="off"/>
+              <button class="btn" id="ga-save" type="button">Save</button>
+            </div>
+          </div>
+        </div>
         <div class="card2">
           <div class="settings-row">
             <div>
@@ -1138,6 +1245,8 @@
     ads: SVG('<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11 13v6a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-5"/>'),
     users: SVG('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
     messages: SVG('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 7L2 7"/>'),
+    accounts: SVG('<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 12 0v1"/><path d="m17 11 2 2 4-4"/>'),
+    costs: SVG('<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 6-7"/>'),
     settings: SVG('<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>'),
   };
   const CARD_ICON = {
@@ -1179,6 +1288,8 @@
       modifies: ['Elementary / Middle / High ETA scores', 'School rating filters'] },
     { id: 'areas', label: 'Area Metrics', sub: 'Boundary GeoJSON uploads' },
     { id: 'ads', label: 'Ads Campaigns', sub: 'Manage advertisements' },
+    { id: 'accounts', label: 'Accounts', sub: 'Who signed up, what they use; suspend, restore or remove' },
+    { id: 'costs', label: 'Costs', sub: 'What running the site costs now, and as members grow' },
     { id: 'users', label: 'System Users', sub: 'Manage access' },
     { id: 'messages', label: 'Messages', sub: 'Contact Us form submissions' },
     { id: 'settings', label: 'Settings', sub: 'Your account and appearance' },
@@ -1269,12 +1380,14 @@
     if (RETIRED_SECTIONS.has(id)) id = 'dashboard';
     state.section = id;
     document.querySelectorAll('#cms-nav [data-section]').forEach((b) => b.classList.toggle('active', b.dataset.section === id));
-    ['view-dashboard', 'view-section', 'view-areas', 'view-ads', 'view-users', 'view-settings', 'view-messages'].forEach((v) => $(v).classList.add('hidden'));
+    ['view-dashboard', 'view-section', 'view-areas', 'view-ads', 'view-users', 'view-settings', 'view-messages', 'view-accounts', 'view-costs'].forEach((v) => $(v).classList.add('hidden'));
     const sec = byId[id] || byId.dashboard;
     $('cms-section-title').textContent = sec.label.replace(/^└ /, '');
     $('cms-section-sub').textContent = sec.sub;
     if (DATA_SECTIONS.includes(id)) { loadSectionGaps(id); renderUploadErrors(id); }
-    if (id === 'settings') { $('view-settings').classList.remove('hidden'); }
+    if (id === 'settings') { $('view-settings').classList.remove('hidden'); if (state.isAdmin) loadSite(); }
+    else if (id === 'accounts') { $('view-accounts').classList.remove('hidden'); loadAccounts(); }
+    else if (id === 'costs') { $('view-costs').classList.remove('hidden'); loadCosts(); }
     else if (id === 'messages') { $('view-messages').classList.remove('hidden'); loadMessages(); }
     else if (id === 'dashboard') { $('view-dashboard').classList.remove('hidden'); loadDataSource(); }
     else if (id === 'areas') { $('view-areas').classList.remove('hidden'); loadBoundaries(); syncTargetLabel(); }
@@ -2597,6 +2710,321 @@
       }));
     } catch (err) { $('users-list').innerHTML = `<tr><td colspan="4" class="err">${err.message}</td></tr>`; }
   }
+
+  // ── Accounts (admins): sign-in accounts, activity, suspend / restore ──────
+  const escH = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const DAY_MS = 86400000;
+  const fmtMs = (ms) => (ms ? new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+  function ago(ms) {
+    if (!ms) return '—';
+    const d = (Date.now() - ms) / DAY_MS;
+    if (d < 1 / 24) return 'just now';
+    if (d < 1) return `${Math.round(d * 24)} h ago`;
+    if (d < 45) return `${Math.round(d)} d ago`;
+    return fmtMs(ms);
+  }
+  let accRows = [];
+
+  async function loadAccounts() {
+    $('acc-list').innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+    try {
+      const { accounts = [] } = await api('/api/admin/accounts');
+      accRows = accounts;
+      renderAccTiles();
+      renderAccounts();
+    } catch (err) {
+      $('acc-list').innerHTML = `<tr><td colspan="7" class="err">${escH(err.message)}</td></tr>`;
+    }
+  }
+
+  function lastActive(a) { return Math.max(a.lastActiveAt || 0, a.lastRefreshAt || 0, a.lastLoginAt || 0) || null; }
+
+  function renderAccTiles() {
+    const now = Date.now();
+    const n = (f) => accRows.filter(f).length;
+    const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
+    const tiles = [
+      ['Accounts', accRows.length, 'every sign-in account'],
+      ['Activated', n((a) => a.emailVerified && !a.suspended), 'email verified, not suspended'],
+      ['Not activated yet', n((a) => !a.emailVerified), 'email not verified'],
+      ['Active, last 7 days', n((a) => lastActive(a) > now - 7 * DAY_MS), 'signed in or used the site'],
+      ['Active, last 30 days', n((a) => lastActive(a) > now - 30 * DAY_MS), 'monthly active members'],
+      ['New this month', n((a) => (a.createdAt || 0) >= monthStart), 'joined since the 1st'],
+      ['Suspended', n((a) => a.suspended), 'cannot sign in'],
+    ];
+    $('acc-tiles').innerHTML = tiles.map(([k, v, s]) => `<div class="acc-tile"><div class="k">${k}</div><div class="v">${v.toLocaleString()}</div><div class="s">${s}</div></div>`).join('');
+  }
+
+  function renderAccounts() {
+    const q = ($('acc-q').value || '').trim().toLowerCase();
+    const f = $('acc-filter').value;
+    const now = Date.now();
+    const rows = accRows.filter((a) => {
+      if (q && ![a.name, a.email, a.username].some((x) => (x || '').toLowerCase().includes(q))) return false;
+      if (f === 'activated') return a.emailVerified && !a.suspended;
+      if (f === 'pending') return !a.emailVerified;
+      if (f === 'active30') return lastActive(a) > now - 30 * DAY_MS;
+      if (f === 'suspended') return a.suspended;
+      return true;
+    });
+    const cnt = (o) => ['chat', 'report', 'pdf', 'savedArea'].map((k) => (o && o[k]) || 0).join(' · ');
+    $('acc-list').innerHTML = rows.length ? rows.map((a) => {
+      const status = a.suspended ? '<span class="chip bad">Suspended</span>'
+        : a.emailVerified ? '<span class="chip good">Activated</span>' : '<span class="chip warn">Not activated</span>';
+      const who = `<b>${escH(a.name || a.username || a.email.split('@')[0])}</b>${a.admin ? ' <span class="chip owner">admin</span>' : ''}
+        <div class="muted">${escH(a.email)}${a.username ? ` · @${escH(a.username)}` : ''}${a.providers.includes('google.com') ? ' · Google' : ''}</div>`;
+      const acts = a.admin ? '<span class="muted">—</span>' : `
+        ${a.suspended ? `<button class="btn ghost sm" data-acc="restore" data-uid="${a.uid}">Restore</button>`
+          : `<button class="btn ghost sm" data-acc="signout" data-uid="${a.uid}" title="End every session; the account can sign in again">Sign out</button>
+             <button class="btn danger-ghost sm" data-acc="suspend" data-uid="${a.uid}" title="Block sign-in and end every session">Suspend</button>`}
+        <button class="btn danger sm" data-acc="delete" data-uid="${a.uid}" title="Remove for good">Delete</button>`;
+      return `<tr>
+        <td>${who}</td><td>${status}</td><td>${fmtMs(a.createdAt)}</td>
+        <td>${ago(a.lastLoginAt)}</td><td>${ago(lastActive(a))}</td>
+        <td><span title="Ressy · reports · PDFs · saved areas">${cnt(a.month)}</span><div class="muted">${cnt(a.counts)}</div></td>
+        <td class="acc-actions">${acts}</td></tr>`;
+    }).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:1.5rem">No accounts match.</td></tr>';
+    document.querySelectorAll('[data-acc]').forEach((b) => b.addEventListener('click', () => accountAction(b.dataset.uid, b.dataset.acc)));
+  }
+
+  async function accountAction(uid, action) {
+    const a = accRows.find((x) => x.uid === uid) || {};
+    const who = a.email || 'this account';
+    const ask = {
+      suspend: `Suspend ${who}? They are signed out everywhere and cannot sign in until restored.`,
+      signout: `Sign ${who} out of every device? They can sign in again.`,
+      restore: `Restore ${who}? They can sign in again.`,
+      delete: `Delete ${who} for good? The sign-in, profile, saved areas and activity are removed. This cannot be undone.`,
+    }[action];
+    if (!ask || !confirm(ask)) return;
+    try {
+      await api('/api/admin/accounts/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid, action }) });
+      toast({ suspend: 'Account suspended', signout: 'Signed out everywhere', restore: 'Account restored', delete: 'Account deleted' }[action]);
+      loadAccounts();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  $('acc-q').addEventListener('input', renderAccounts);
+  $('acc-filter').addEventListener('change', renderAccounts);
+  $('acc-refresh').addEventListener('click', loadAccounts);
+
+  // ── Costs (admins): measured usage + projected monthly cost ──────────────
+  // Every price and assumption is an editable estimate (saved in config/costs).
+  const COST_FIELDS = [
+    ['Fixed, per month', [
+      ['vercelSeats', 'Vercel Pro seats', '', 1],
+      ['vercelSeatPrice', 'Vercel Pro, per seat', '$/mo', 20],
+      ['vercelCredit', 'Vercel usage credit included', '$/mo', 20],
+      ['mdPlatform', 'MotherDuck plan fee (Lite = 0, Business ≈ 250)', '$/mo', 0],
+      ['domain', 'Domain resdogs.app (≈ $18 a year)', '$/mo', 1.5],
+      ['email', 'Email (Gmail SMTP)', '$/mo', 0],
+      ['otherFixed', 'Other fixed costs', '$/mo', 0],
+    ]],
+    ['Prices per unit', [
+      ['geminiIn', 'Gemini Flash input tokens', '$ / 1M', 1.5],
+      ['geminiOut', 'Gemini Flash output tokens', '$ / 1M', 7.5],
+      ['vercelCpuHour', 'Vercel Active CPU', '$ / hour', 0.128],
+      ['vercelMemGbHour', 'Vercel provisioned memory', '$ / GB-hour', 0.0106],
+      ['vercelMemGb', 'Function memory', 'GB', 2],
+      ['vercelInvPerM', 'Vercel invocations', '$ / 1M', 0.6],
+      ['cpuShare', 'Share of request time that is CPU (the rest waits on the database)', '0–1', 0.35],
+      ['mdHourPrice', 'MotherDuck compute', '$ / hour', 0.6],
+      ['mdHoursIncluded', 'MotherDuck compute included', 'hours/mo', 10],
+      ['mdStorageGb', 'MotherDuck storage used', 'GB', 5],
+      ['mdStoragePrice', 'MotherDuck storage over 10 GB', '$ / GB', 0.04],
+      ['fsReadPer100k', 'Firestore reads (50k/day free)', '$ / 100k', 0.03],
+      ['fsWritePer100k', 'Firestore writes (20k/day free)', '$ / 100k', 0.09],
+      ['authFreeMau', 'Firebase Auth free monthly users', 'users', 50000],
+      ['authPerMau', 'Firebase Auth past the free tier', '$ / user', 0.0055],
+      ['tileFree', 'Map tiles free per month (paid provider)', 'tiles', 200000],
+      ['tilePerM', 'Map tiles past the free amount', '$ / 1M', 20],
+      ['r2Free', 'Cloudflare R2 reads free', 'per month', 10000000],
+      ['r2PerM', 'Cloudflare R2 reads', '$ / 1M', 0.36],
+    ]],
+    ['Usage per active member, per month', [
+      ['visits', 'Visits (map sessions)', '', 8],
+      ['chats', 'Ressy messages', '', 15],
+      ['tokIn', 'Gemini input tokens per message (measured Dec 2026: ≈11,300)', '', 11000],
+      ['tokOut', 'Gemini output tokens per message, thinking included (measured: ≈1,100)', '', 1100],
+      ['reports', 'Reports', '', 4],
+      ['reqPerVisit', 'Server requests per visit', '', 30],
+      ['secPerReq', 'Server seconds per request', 's', 0.4],
+      ['dbSecPerVisit', 'Database seconds per visit', 's', 1.5],
+      ['dbSecPerReport', 'Database seconds per report', 's', 4],
+      ['tilesPerVisit', 'Map tiles per visit', '', 60],
+      ['r2PerVisit', 'R2 file reads per visit', '', 25],
+      ['fsReadsPerVisit', 'Firestore reads per visit', '', 6],
+      ['fsWritesPerVisit', 'Firestore writes per visit', '', 2],
+      ['guestsPerMember', 'Visitors without an account, per member', '', 2],
+      ['guestVisits', 'Visits per visitor without an account', '', 2],
+    ]],
+  ];
+  const COST_DEFAULTS = Object.fromEntries(COST_FIELDS.flatMap(([, f]) => f.map(([k, , , v]) => [k, v])));
+  const MAU_STEPS = [10, 50, 100, 500, 1000, 5000, 10000, 50000];
+  let costCfg = { ...COST_DEFAULTS };
+  let costMeasured = null;   // averages from this month's usage
+  let costMonths = [];
+
+  async function loadCosts() {
+    try {
+      const data = await api('/api/admin/costs');
+      costCfg = { ...COST_DEFAULTS, ...Object.fromEntries(Object.entries(data.config || {}).filter(([k]) => k in COST_DEFAULTS || k === 'useMeasured')) };
+      $('cost-use-measured').checked = costCfg.useMeasured === 1;
+      costMonths = data.months || [];
+      renderMeasured(data);
+      renderCostInputs();
+      renderCosts();
+    } catch (err) {
+      $('cost-measured').innerHTML = `<span class="err">${escH(err.message)}</span>`;
+    }
+  }
+
+  /** The measured averages per active member (the latest month with members). */
+  function measuredAverages() {
+    const m = [...costMonths].reverse().find((x) => (x.activeMembers || 0) > 0 && (x.requests || 0) > 0);
+    if (!m) return null;
+    const u = m.activeMembers;
+    const out = { month: m.month, members: u };
+    if (m.chats) { out.chats = m.chats / u; out.tokIn = (m.geminiIn || 0) / m.chats; out.tokOut = (m.geminiOut || 0) / m.chats; }
+    if (m.reports) { out.reports = m.reports / u; }
+    if (m.requests) { out.secPerReq = (m.serverSeconds || 0) / m.requests; }
+    return out;
+  }
+
+  const usd = (v) => (v >= 100 ? `$${Math.round(v).toLocaleString()}` : `$${v.toFixed(2)}`);
+
+  function renderMeasured(data) {
+    const months = costMonths.filter((m) => m.requests || m.chats || m.reports);
+    costMeasured = measuredAverages();
+    if (!months.length) {
+      $('cost-measured').innerHTML = 'Nothing measured yet: counting started when this page went live. Come back in a few days; until then the projection uses the assumptions below.';
+      return;
+    }
+    const rows = months.map((m) => {
+      const cost = costFor(m.activeMembers || 0, costCfg, m);
+      return `<tr><td>${m.month}</td><td>${(m.activeMembers || 0).toLocaleString()}</td><td>${Math.round(m.requests || 0).toLocaleString()}</td>
+        <td>${((m.serverSeconds || 0) / 3600).toFixed(2)} h</td><td>${((m.dbSeconds || 0) / 3600).toFixed(2)} h</td>
+        <td>${Math.round(m.chats || 0).toLocaleString()}</td><td>${(((m.geminiIn || 0) + (m.geminiOut || 0)) / 1e6).toFixed(2)} M</td>
+        <td>${Math.round(m.reports || 0).toLocaleString()} · ${Math.round(m.pdfs || 0).toLocaleString()}</td><td><b>${usd(cost.total)}</b></td></tr>`;
+    }).join('');
+    const avg = costMeasured;
+    $('cost-measured').innerHTML = `
+      <div class="acc-wrap"><table class="tbl"><thead><tr><th>Month</th><th>Active members</th><th>Requests</th><th>Server time</th><th>Database time</th>
+        <th>Ressy messages</th><th>Gemini tokens</th><th>Reports · PDFs</th><th>Estimated cost</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="muted acc-note">Counted by the site itself: approximate (a server instance may stop before it reports), and visitors without an account are in the requests but not in "active members".
+      ${avg ? `Averages for ${avg.month}, per active member: ${avg.chats != null ? `${avg.chats.toFixed(1)} Ressy messages (${Math.round(avg.tokIn).toLocaleString()} input / ${Math.round(avg.tokOut).toLocaleString()} output tokens each)` : 'no Ressy messages'}${avg.reports != null ? `, ${avg.reports.toFixed(1)} reports` : ''}${avg.secPerReq != null ? `; ${avg.secPerReq.toFixed(2)} s per request` : ''}.` : ''}</p>`;
+  }
+
+  /** Monthly cost by service for `mau` active members. `actual` = a measured month (its real totals). */
+  function costFor(mau, c, actual) {
+    const p = { ...c };
+    if (c.useMeasured === 1 && costMeasured) ['chats', 'tokIn', 'tokOut', 'reports', 'secPerReq'].forEach((k) => { if (costMeasured[k] != null) p[k] = costMeasured[k]; });
+    const visits = mau * p.visits + mau * p.guestsPerMember * p.guestVisits;
+    const chats = actual ? (actual.chats || 0) : mau * p.chats;
+    const tokIn = actual ? (actual.geminiIn || 0) : chats * p.tokIn;
+    const tokOut = actual ? (actual.geminiOut || 0) : chats * p.tokOut;
+    const reports = actual ? (actual.reports || 0) : mau * p.reports;
+    const requests = actual ? (actual.requests || 0) : visits * p.reqPerVisit + chats;
+    const serverSec = actual ? (actual.serverSeconds || 0) : requests * p.secPerReq + chats * 3;
+    const dbSec = actual ? (actual.dbSeconds || 0) : visits * p.dbSecPerVisit + reports * p.dbSecPerReport;
+    const out = {};
+    out.Gemini = (tokIn * p.geminiIn + tokOut * p.geminiOut) / 1e6;
+    const vercelUse = (serverSec * p.cpuShare / 3600) * p.vercelCpuHour + (serverSec * p.vercelMemGb / 3600) * p.vercelMemGbHour + (requests / 1e6) * p.vercelInvPerM;
+    out.Vercel = p.vercelSeats * p.vercelSeatPrice + Math.max(0, vercelUse - p.vercelCredit);
+    out.MotherDuck = p.mdPlatform + Math.max(0, dbSec / 3600 - p.mdHoursIncluded) * p.mdHourPrice + Math.max(0, p.mdStorageGb - 10) * p.mdStoragePrice;
+    const fsReads = visits * p.fsReadsPerVisit, fsWrites = visits * p.fsWritesPerVisit + chats + reports;
+    out.Firebase = Math.max(0, fsReads - 50000 * 30) / 1e5 * p.fsReadPer100k + Math.max(0, fsWrites - 20000 * 30) / 1e5 * p.fsWritePer100k
+      + Math.max(0, mau - p.authFreeMau) * p.authPerMau;
+    out['Map tiles'] = Math.max(0, visits * p.tilesPerVisit - p.tileFree) / 1e6 * p.tilePerM;
+    out.Cloudflare = Math.max(0, visits * p.r2PerVisit - p.r2Free) / 1e6 * p.r2PerM;
+    out.Other = p.domain + p.email + p.otherFixed;
+    out.total = Object.values(out).reduce((s, v) => s + v, 0);
+    out.visits = visits;
+    out.tiles = visits * p.tilesPerVisit;
+    return out;
+  }
+  const COST_SERVICES = ['Vercel', 'Gemini', 'MotherDuck', 'Firebase', 'Map tiles', 'Cloudflare', 'Other'];
+
+  function renderCostInputs() {
+    $('cost-inputs').innerHTML = COST_FIELDS.map(([title, fields]) => `
+      <fieldset class="cost-group"><legend>${title}</legend>
+        ${fields.map(([k, label, unit]) => `<label><span>${label}</span><span class="cost-in"><input type="number" step="any" min="0" data-cost="${k}" value="${costCfg[k]}"/><em>${unit}</em></span></label>`).join('')}
+      </fieldset>`).join('');
+    document.querySelectorAll('[data-cost]').forEach((el) => el.addEventListener('input', () => {
+      const v = parseFloat(el.value);
+      if (Number.isFinite(v) && v >= 0) { costCfg[el.dataset.cost] = v; renderCosts(); }
+    }));
+  }
+
+  function renderCosts() {
+    const rows = MAU_STEPS.map((n) => ({ n, c: costFor(n, costCfg) }));
+    $('cost-table').innerHTML = `<thead><tr><th>Active members</th>${COST_SERVICES.map((s) => `<th>${s}</th>`).join('')}<th>Total / month</th><th>Per member</th></tr></thead>
+      <tbody>${rows.map(({ n, c }) => `<tr><td>${n.toLocaleString()}</td>${COST_SERVICES.map((s) => `<td>${usd(c[s])}</td>`).join('')}
+        <td><b>${usd(c.total)}</b></td><td>${usd(c.total / n)}</td></tr>`).join('')}</tbody>`;
+    const big = rows[rows.length - 1].c;
+    const top = COST_SERVICES.filter((s) => s !== 'Other').sort((a, b) => big[b] - big[a])[0];
+    $('cost-note').innerHTML = `At ${rows[rows.length - 1].n.toLocaleString()} members the biggest cost is <b>${top}</b> (${Math.round(big[top] / big.total * 100)}% of the total).
+      Map tiles come from OpenStreetMap's free servers today, which do not allow heavy commercial use: past a few thousand visits a day a paid tile provider (or tiles stored on R2) is needed, which is what the Map tiles column prices.
+      Firebase Auth is free up to ${Number(costCfg.authFreeMau).toLocaleString()} monthly users. Visitors without an account add map traffic but no Ressy cost (Ressy needs an account).`;
+    drawCostChart(rows);
+  }
+
+  /** Total monthly cost (line) against active members (log scale), with a hover tooltip. */
+  function drawCostChart(rows) {
+    const host = $('cost-chart');
+    const W = host.clientWidth || 640, H = 240, L = 56, R = 16, T = 14, B = 34;
+    const xs = rows.map((r) => Math.log10(r.n)), ys = rows.map((r) => r.c.total);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), yMax = Math.max(...ys) * 1.1 || 1;
+    const X = (v) => L + (v - x0) / (x1 - x0) * (W - L - R);
+    const Y = (v) => T + (1 - v / yMax) * (H - T - B);
+    const step = Math.pow(10, Math.floor(Math.log10(yMax / 4)));
+    const yStep = [1, 2, 5, 10].map((m) => m * step).find((s) => yMax / s <= 5) || step * 10;
+    const grid = [];
+    for (let v = 0; v <= yMax; v += yStep) grid.push(v);
+    const pts = rows.map((r, i) => [X(xs[i]), Y(ys[i])]);
+    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Total monthly cost by number of active members">
+      ${grid.map((v) => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="cc-grid"/><text x="${L - 8}" y="${Y(v) + 4}" text-anchor="end" class="cc-tick">${usd(v).replace('.00', '')}</text>`).join('')}
+      ${rows.map((r, i) => `<text x="${X(xs[i])}" y="${H - 12}" text-anchor="middle" class="cc-tick">${r.n >= 1000 ? r.n / 1000 + 'k' : r.n}</text>`).join('')}
+      <text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle" class="cc-tick">active members per month</text>
+      <polyline points="${pts.map((p) => p.join(',')).join(' ')}" class="cc-line"/>
+      ${pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="4.5" class="cc-dot"/><rect x="${p[0] - 18}" y="${T}" width="36" height="${H - T - B}" fill="transparent" data-ci="${i}"/>`).join('')}
+      <line class="cc-cross" id="cc-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" style="display:none"/>
+    </svg><div class="cc-tip" id="cc-tip" hidden></div>`;
+    const tip = $('cc-tip'), cross = $('cc-cross');
+    host.querySelectorAll('[data-ci]').forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        const i = Number(el.dataset.ci), r = rows[i];
+        tip.hidden = false;
+        tip.innerHTML = `<b>${r.n.toLocaleString()} members</b><br/>${usd(r.c.total)} / month · ${usd(r.c.total / r.n)} each<br/><span class="muted">${COST_SERVICES.filter((s) => r.c[s] >= 0.01).map((s) => `${s} ${usd(r.c[s])}`).join(' · ')}</span>`;
+        tip.style.left = `${Math.min(pts[i][0] + 12, W - 230)}px`;
+        tip.style.top = `${Math.max(pts[i][1] - 20, 0)}px`;
+        cross.setAttribute('x1', pts[i][0]); cross.setAttribute('x2', pts[i][0]); cross.style.display = '';
+      });
+      el.addEventListener('mouseleave', () => { tip.hidden = true; cross.style.display = 'none'; });
+    });
+  }
+
+  $('cost-use-measured').addEventListener('change', (e) => { costCfg.useMeasured = e.target.checked ? 1 : 0; renderCosts(); });
+  $('cost-reset').addEventListener('click', () => { costCfg = { ...COST_DEFAULTS, useMeasured: costCfg.useMeasured }; renderCostInputs(); renderCosts(); });
+  $('cost-save').addEventListener('click', async () => {
+    try {
+      await api('/api/admin/costs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ config: costCfg }) });
+      toast('Prices and assumptions saved');
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  window.addEventListener('resize', () => { if (state.section === 'costs' && costMonths) renderCosts(); });
+
+  // ── Settings: Google Analytics (admins) ───────────────────────────────────
+  async function loadSite() {
+    $('ga-card').hidden = false;
+    try { const s = await api('/api/admin/site'); $('ga-id').value = s.gaMeasurementId || ''; } catch (err) { /* keep empty */ }
+  }
+  $('ga-save').addEventListener('click', async () => {
+    try {
+      const s = await api('/api/admin/site', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gaMeasurementId: $('ga-id').value.trim() }) });
+      $('ga-id').value = s.gaMeasurementId || '';
+      toast(s.gaMeasurementId ? 'Google Analytics is on (pages pick it up within a minute)' : 'Google Analytics is off');
+    } catch (err) { toast(err.message, 'error'); }
+  });
 
   function companyCard(c, canManage, expanded) {
     const sub = c.subscription || {};

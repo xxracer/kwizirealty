@@ -71,6 +71,65 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.globals["read_only"] = readonly.ENABLED
 templates.env.globals["turnstile_site_key"] = protect.site_key()
 
+
+# ── site settings set in the CMS (config/site in Firestore) ──────────────────
+# The Google Analytics measurement ID lives here, not in Vercel: it is public
+# (it is in every page) and the owner can change it in CMS → Settings.
+_SITE = {"at": 0.0, "value": {}}
+_GA_ID_RE = re.compile(r"^G-[A-Z0-9]{4,16}$")
+
+
+def site_config() -> dict:
+    now = time.time()
+    if now - _SITE["at"] < 60:
+        return _SITE["value"]
+    try:
+        value = fd.fs_get("config", "site") or {}
+    except Exception:  # noqa: BLE001 - keep the last good settings
+        value = _SITE["value"]
+    _SITE.update(at=now, value=value)
+    return value
+
+
+def ga_id() -> str:
+    """The GA4 measurement ID for the page tag ('' = no analytics; never in the sandbox)."""
+    gid = str(site_config().get("gaMeasurementId") or "").strip().upper()
+    return gid if _GA_ID_RE.match(gid) and not readonly.ENABLED else ""
+
+
+templates.env.globals["ga_id"] = ga_id
+
+
+# ── usage (CMS → Accounts / Costs) ───────────────────────────────────────────
+import usage  # noqa: E402
+
+
+@app.middleware("http")
+async def _measure(request: Request, call_next):
+    """Count every request and its server time (static files excluded), and
+    note which signed-in members were active."""
+    path = request.url.path
+    if path.startswith("/static/") or path == "/healthz":
+        return await call_next(request)
+    t0 = time.perf_counter()
+    try:
+        return await call_next(request)
+    finally:
+        try:
+            usage.add(requests=1, serverSeconds=time.perf_counter() - t0)
+            auth = request.headers.get("authorization")
+            if auth and path.startswith("/api/") and not path.startswith("/api/admin"):
+                claims = accounts.cached_claims(auth)
+                if claims:
+                    usage.active_seen(claims.get("user_id") or claims.get("sub"))
+        except Exception:  # noqa: BLE001 - measuring never breaks a request
+            pass
+
+
+def _uid_of(request: Request) -> str | None:
+    claims = accounts.cached_claims(request.headers.get("authorization"))
+    return (claims.get("user_id") or claims.get("sub")) if claims else None
+
 # Bumped once per process: the browser always picks up a new CSS/JS build.
 ASSET_VERSION = str(int(time.time()))
 
@@ -659,6 +718,7 @@ def api_report(
         pool_vals = list(values.values())
     top = sorted(pool_vals, key=lambda d: -(d["value"] or 0))[:10]
     labels = engine.poly_index(boundary)["labels"]
+    usage.record(_uid_of(request), "report")
 
     return JSONResponse({
         "stats": stats,
@@ -985,7 +1045,8 @@ def terms_page(request: Request):
 
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy_page(request: Request):
-    return _page(request, "privacy.html", terms_version=accounts.TERMS_VERSION)
+    return _page(request, "privacy.html", terms_version=accounts.TERMS_VERSION,
+                 privacy_version=accounts.PRIVACY_VERSION)
 
 
 @app.get("/contact", response_class=HTMLResponse)
@@ -1418,7 +1479,18 @@ async def account_area_save(request: Request):
     claims = accounts.require_member(request.headers.get("authorization"))
     keys = {b["key"] for b in BOUNDARIES if b["key"] != "areas"}
     area = accounts.save_area(claims.get("user_id") or claims["sub"], await _json_body(request), keys)
+    usage.record(claims.get("user_id") or claims["sub"], "savedArea")
     return JSONResponse({"area": area})
+
+
+@app.post("/api/track")
+async def api_track(request: Request):
+    """Events only the browser sees (a PDF export). Signed-in members only."""
+    body = await _json_body(request)
+    uid = _uid_of(request)
+    if uid and body.get("event") == "pdf":
+        usage.record(uid, "pdf")
+    return JSONResponse({"ok": True})
 
 
 @app.post("/api/account/areas/delete")
@@ -1464,6 +1536,106 @@ async def admin_gate_set(request: Request):
     admin.verify_admin(request.headers.get("authorization"))
     body = await request.json()
     return JSONResponse(accounts.set_gate(bool(body.get("userManagementEnabled"))))
+
+
+@app.get("/api/admin/accounts")
+def admin_accounts(request: Request):
+    """CMS → Accounts: every sign-in account with its profile, activity and status."""
+    admin.verify_admin(request.headers.get("authorization"))
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_auth = pool.submit(accounts.auth_users)
+        f_prof = pool.submit(accounts.list_users)
+        f_act = pool.submit(usage.activity_by_uid)
+        auth_list, profiles, activity = f_auth.result(), f_prof.result(), f_act.result()
+    by_uid = {p.get("_id"): p for p in profiles}
+    blocked = accounts._blocked()
+    admins = accounts._admins()
+    month = usage.month_key()
+    rows = []
+    for u in auth_list:
+        prof = by_uid.get(u["uid"]) or {}
+        act = activity.get(u["uid"]) or {}
+        rows.append({
+            **u,
+            "name": prof.get("name") or u["name"],
+            "username": prof.get("username") or "",
+            "phone": prof.get("phone") or "",
+            "plan": (prof.get("subscription") or {}).get("plan") or "",
+            "admin": u["email"] in admins,
+            "suspended": u["disabled"] or bool((blocked.get(u["uid"]) or {}).get("disabled")),
+            "signedOutAt": (blocked.get(u["uid"]) or {}).get("since"),
+            "lastActiveAt": act.get("lastActiveAt"),
+            "counts": act.get("counts") or {},
+            "month": (act.get("months") or {}).get(month) or {},
+        })
+    rows.sort(key=lambda r: -(r.get("lastActiveAt") or r.get("lastLoginAt") or r.get("createdAt") or 0))
+    return JSONResponse({"accounts": rows, "month": month})
+
+
+@app.post("/api/admin/accounts/action")
+async def admin_account_action(request: Request):
+    """suspend / restore / signout / delete one account."""
+    me = admin.verify_admin(request.headers.get("authorization"))
+    body = await request.json()
+    uid, action = str(body.get("uid") or ""), str(body.get("action") or "")
+    if action == "delete":
+        target = next((u for u in accounts.auth_users() if u["uid"] == uid), None)
+        if target and target["email"] in accounts._admins():
+            raise HTTPException(status_code=400, detail="This is an admin. Remove the admin rights first.")
+        accounts.delete_user(uid)
+        return JSONResponse({"ok": True, "uid": uid, "action": action})
+    return JSONResponse(accounts.account_action(uid, action, by=me))
+
+
+@app.get("/api/admin/costs")
+def admin_costs(request: Request):
+    """CMS → Costs: the saved prices and assumptions, the measured months and the active members."""
+    admin.verify_admin(request.headers.get("authorization"))
+    months = usage.months(6)
+    activity = usage.activity_by_uid()
+    for m in months:
+        m["activeMembers"] = sum(1 for a in activity.values() if (a.get("months") or {}).get(m["month"]))
+    try:
+        total = len(accounts.auth_users())
+    except Exception:  # noqa: BLE001
+        total = None
+    cfg = fd.fs_get("config", "costs") or {}
+    cfg.pop("_id", None)
+    return JSONResponse({"config": cfg, "months": months, "accounts": total})
+
+
+@app.post("/api/admin/costs")
+async def admin_costs_save(request: Request):
+    admin.verify_admin(request.headers.get("authorization"))
+    body = await request.json()
+    cfg = body.get("config")
+    if not isinstance(cfg, dict) or len(json.dumps(cfg)) > 20000:
+        raise HTTPException(status_code=400, detail="Bad settings")
+    clean = {str(k)[:60]: (float(v) if isinstance(v, (int, float)) else str(v)[:200]) for k, v in cfg.items()}
+    fd.fs_write("config", "costs", clean)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/admin/site")
+def admin_site_get(request: Request):
+    admin.verify_admin(request.headers.get("authorization"))
+    cfg = dict(site_config())
+    cfg.pop("_id", None)
+    return JSONResponse(cfg)
+
+
+@app.post("/api/admin/site")
+async def admin_site_set(request: Request):
+    admin.verify_admin(request.headers.get("authorization"))
+    body = await request.json()
+    gid = str(body.get("gaMeasurementId") or "").strip().upper()
+    if gid and not _GA_ID_RE.match(gid):
+        raise HTTPException(status_code=400, detail="A Google Analytics 4 measurement ID looks like G-XXXXXXXXXX")
+    fd.fs_write("config", "site", {"gaMeasurementId": gid}, merge=True)
+    _SITE.update(at=0.0)
+    return JSONResponse({"gaMeasurementId": gid})
 
 
 @app.get("/api/admin/users")
@@ -1691,6 +1863,9 @@ async def api_chat(request: Request):
         )
     try:
         out = chat.reply(body.get("messages") or [], context)
+        used = out.pop("usage", None) or {}
+        usage.record(_uid_of(request), "chat", geminiCalls=used.get("calls", 0),
+                     geminiIn=used.get("in", 0), geminiOut=used.get("out", 0))
         return JSONResponse(out)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse(

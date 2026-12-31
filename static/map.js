@@ -2752,6 +2752,8 @@
     btn.disabled = true;
     try {
       toast('Preparing the PDF…');
+      // CMS → Accounts counts the exports (members only; never blocks the PDF).
+      authHeaders().then((h) => fetch('/api/track', { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify({ event: 'pdf' }) })).catch(() => {});
       state.lastSnapshot = await mapSnapshot();
       preparePrint(state.lastSnapshot);
       // Let the day theme and the cover's images lay out before printing.
