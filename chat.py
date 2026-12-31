@@ -703,11 +703,22 @@ def reply(messages: list[dict], context: dict) -> dict:
         return {"reply": "Tell me which area or what you would like to analyse.", "actions": []}
 
     actions = []
+    # Tokens used by this turn (CMS → Costs measures Gemini spend from them).
+    used = {"calls": 0, "in": 0, "out": 0}
+
+    def ask():
+        out = _gemini(contents, context)
+        meta = out.get("usageMetadata") or {}
+        used["calls"] += 1
+        used["in"] += int(meta.get("promptTokenCount") or 0)
+        used["out"] += int(meta.get("candidatesTokenCount") or 0) + int(meta.get("thoughtsTokenCount") or 0)
+        return out
+
     # The map as the user will see it: a tool that switches the boundary,
     # metric, period or filters changes what the NEXT tool call in this turn
     # works on (e.g. "set ZIP codes" then "stats for 77494").
     context = dict(context or {})
-    data = _gemini(contents, context)
+    data = ask()
     for _ in range(3):
         cand = (data.get("candidates") or [{}])[0]
         parts = ((cand.get("content") or {}).get("parts")) or []
@@ -716,7 +727,7 @@ def reply(messages: list[dict], context: dict) -> dict:
 
         if not calls:
             return {"reply": ("\n".join(t for t in texts if t).strip()
-                              or "I could not find an answer for that."), "actions": actions}
+                              or "I could not find an answer for that."), "actions": actions, "usage": used}
 
         contents.append({"role": "model", "parts": parts})
         responses = []
@@ -732,9 +743,9 @@ def reply(messages: list[dict], context: dict) -> dict:
                 _follow(context, action)
             responses.append({"functionResponse": {"name": name, "response": result}})
         contents.append({"role": "user", "parts": responses})
-        data = _gemini(contents, context)
+        data = ask()
 
     cand = (data.get("candidates") or [{}])[0]
     parts = ((cand.get("content") or {}).get("parts")) or []
     text = "\n".join(p.get("text", "") for p in parts if p.get("text")).strip()
-    return {"reply": text or "Done.", "actions": actions}
+    return {"reply": text or "Done.", "actions": actions, "usage": used}

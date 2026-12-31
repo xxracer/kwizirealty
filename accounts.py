@@ -18,8 +18,10 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
+from datetime import datetime
 
 from fastapi import HTTPException
 
@@ -80,6 +82,104 @@ def create_auth_user(email: str, password: str, name: str, verified: bool = True
 
 def delete_auth_user(uid: str) -> None:
     _identity("accounts:delete", {"localId": uid})
+
+
+def auth_users() -> list[dict]:
+    """Every Firebase Auth account (sign-in records): email, emailVerified,
+    disabled, createdAt, lastLoginAt, lastRefreshAt (ms), providers."""
+    out, page = [], ""
+    while True:
+        url = (f"https://identitytoolkit.googleapis.com/v1/projects/{fd.PROJECT}/accounts:batchGet"
+               f"?maxResults=1000" + (f"&nextPageToken={urllib.parse.quote(page)}" if page else ""))
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {fd.token()}"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = json.loads(r.read().decode())
+        for u in data.get("users", []):
+            refresh = u.get("lastRefreshAt")
+            try:
+                refresh_ms = int(datetime.fromisoformat(refresh.replace("Z", "+00:00")).timestamp() * 1000) if refresh else None
+            except ValueError:
+                refresh_ms = None
+            out.append({
+                "uid": u.get("localId"), "email": (u.get("email") or "").lower(),
+                "name": u.get("displayName") or "", "emailVerified": bool(u.get("emailVerified")),
+                "disabled": bool(u.get("disabled")),
+                "createdAt": int(u["createdAt"]) if u.get("createdAt") else None,
+                "lastLoginAt": int(u["lastLoginAt"]) if u.get("lastLoginAt") else None,
+                "lastRefreshAt": refresh_ms,
+                "providers": [p.get("providerId") for p in u.get("providerUserInfo") or [] if p.get("providerId")] or ["password"],
+            })
+        page = data.get("nextPageToken") or ""
+        if not page:
+            return out
+
+
+# ── suspending accounts (CMS → Accounts) ────────────────────────────────────
+# Firebase stops a disabled account from signing in or refreshing its token,
+# but an ID token already issued stays valid for up to an hour. So the server
+# also keeps its own list (config/blocked: uid -> {disabled, since ms}) and
+# refuses those accounts at once; "sign out everywhere" refuses only the
+# tokens issued before `since`.
+
+_BLOCKED = {"at": 0.0, "value": {}}
+BLOCKED_TTL = 10.0
+
+
+def _blocked() -> dict:
+    now = time.time()
+    if now - _BLOCKED["at"] < BLOCKED_TTL:
+        return _BLOCKED["value"]
+    try:
+        doc = fd.fs_get("config", "blocked") or {}
+        value = doc.get("uids") if isinstance(doc.get("uids"), dict) else {}
+    except Exception:  # noqa: BLE001 - keep the last good list
+        value = _BLOCKED["value"]
+    _BLOCKED.update(at=now, value=value)
+    return value
+
+
+def _set_blocked(uid: str, entry: dict | None) -> None:
+    current = dict(_blocked())
+    if entry is None:
+        current.pop(uid, None)
+    else:
+        current[uid] = entry
+    fd.fs_write("config", "blocked", {"uids": current}, merge=True)
+    _BLOCKED.update(at=time.time(), value=current)
+
+
+def _refused(claims: dict) -> bool:
+    entry = _blocked().get(claims.get("user_id") or claims.get("sub") or "")
+    if not entry:
+        return False
+    if entry.get("disabled"):
+        return True
+    # Signed out everywhere: tokens issued before then are refused.
+    return float(claims.get("iat") or 0) * 1000 < float(entry.get("since") or 0)
+
+
+def account_action(uid: str, action: str, by: str) -> dict:
+    """suspend / restore / signout one account (deleting has its own call)."""
+    if not uid:
+        raise HTTPException(status_code=400, detail="Which account?")
+    target = next((u for u in auth_users() if u["uid"] == uid), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="No such account")
+    if action in ("suspend", "signout") and target["email"] and target["email"] in _admins():
+        raise HTTPException(status_code=400, detail="This is an admin. Remove the admin rights first.")
+    now = int(time.time() * 1000)
+    if action == "suspend":
+        _identity("accounts:update", {"localId": uid, "disableUser": True, "validSince": str(now // 1000)})
+        _set_blocked(uid, {"disabled": True, "since": now, "by": by})
+    elif action == "restore":
+        _identity("accounts:update", {"localId": uid, "disableUser": False})
+        _set_blocked(uid, None)
+    elif action == "signout":
+        _identity("accounts:update", {"localId": uid, "validSince": str(now // 1000)})
+        _set_blocked(uid, {"disabled": False, "since": now, "by": by})
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action")
+    return {"ok": True, "uid": uid, "action": action}
 
 
 # ── users ───────────────────────────────────────────────────────────────────
@@ -158,6 +258,11 @@ def delete_user(uid: str) -> None:
     try:
         for a in fd._fs_list(_areas_path(uid)):
             fd.fs_delete(_areas_path(uid), a["_id"])
+    except Exception:  # noqa: BLE001
+        pass
+    _delete_activity(uid)
+    try:
+        _set_blocked(uid, None)
     except Exception:  # noqa: BLE001
         pass
     fd.fs_delete("users", uid)
@@ -440,6 +545,15 @@ _TOKENS_LOCK = threading.Lock()
 
 
 def cached_claims(authorization: str | None) -> dict | None:
+    """The token's verified claims; None for no token, a bad one, or a
+    suspended / signed-out-everywhere account (CMS → Accounts)."""
+    claims = _verified_claims(authorization)
+    if claims and _refused(claims):
+        return None
+    return claims
+
+
+def _verified_claims(authorization: str | None) -> dict | None:
     if not authorization or not authorization.lower().startswith("bearer "):
         return None
     key = authorization.split(" ", 1)[1].strip()
@@ -529,6 +643,7 @@ def clean_phone(raw) -> str:
 
 # The Terms and Conditions / Privacy Policy version a user accepted (templates/terms.html).
 TERMS_VERSION = "2026-12-27"
+PRIVACY_VERSION = "2026-12-31"   # Google Analytics and account activity added
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
 
 
@@ -732,7 +847,16 @@ def delete_own_account(claims: dict) -> None:
         fd.fs_delete("users", uid)
     except Exception:  # noqa: BLE001 - there may be no profile yet
         pass
+    _delete_activity(uid)
     delete_auth_user(uid)
+
+
+def _delete_activity(uid: str) -> None:
+    """The account's usage record (CMS → Accounts) goes with the account."""
+    try:
+        fd.fs_delete("activity", uid)
+    except Exception:  # noqa: BLE001 - there may be none
+        pass
 
 
 def verify_id_token(authorization: str | None) -> dict | None:

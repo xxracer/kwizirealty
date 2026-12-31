@@ -247,7 +247,19 @@ def sql_rows(sql: str, use_cache: bool = True) -> list[dict]:
     if motherduck_enabled():
         import md_data
 
-        return md_data.sql_rows(sql, use_cache)
+        # CMS → Costs: database time (cache hits take ~0 s and are not counted).
+        t0 = time.perf_counter()
+        try:
+            return md_data.sql_rows(sql, use_cache)
+        finally:
+            dt = time.perf_counter() - t0
+            if dt > 0.005:
+                try:
+                    import usage
+
+                    usage.add(dbQueries=1, dbSeconds=dt)
+                except Exception:  # noqa: BLE001
+                    pass
     # The statement travels inside a GraphQL string literal, which forbids
     # raw newlines — collapse all whitespace first.
     sql = " ".join(sql.split())
