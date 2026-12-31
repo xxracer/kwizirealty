@@ -2611,17 +2611,20 @@
   /** The key numbers on the cover, from what the report already loaded. */
   function pdfKeyNumbers() {
     const d = state.lastReportData || {};
-    const s = d.stats || {};
+    // The same figures as the cards they come from, each labelled with that card's period.
+    const s = state.lastSalesWindow || d.stats || {};
+    const per = (w) => (w === 'period' || w == null ? (B.periods.find((x) => x.key === state.period) || {}).label || 'time period' : windowLabel(w).toLowerCase());
+    const sw = per(s.window != null ? s.window : state.stpDays);
     const tiles = [];
     const add = (label, value, sub) => { if (value != null && value !== '' && value !== '—') tiles.push({ label, value, sub }); };
-    if (s.count) add('Homes sold', compact(s.count), 'in the time period');
-    if (s.avgSale) add('Average sale price', money(s.avgSale), s.avgSqft ? `${money(s.avgSqft)} per sq ft` : '');
-    if (s.avgDom) add('Days on market', `${Math.round(s.avgDom)} days`, 'average, sold homes');
-    if (s.rentCount > 0 && s.medianRent > 0) add('Median rent', `${money(s.medianRent)}/mo`, `${compact(s.rentCount)} leases`);
+    if (s.count) add('Homes sold', compact(s.count), sw);
+    if (s.avgSale) add('Average sale price', money(s.avgSale), `${s.avgSqft ? `${money(s.avgSqft)}/sq ft · ` : ''}${sw}`);
+    if (s.avgDom) add('Days on market', `${Math.round(s.avgDom)} days`, `average, ${sw}`);
+    if (s.rentCount > 0 && s.medianRent > 0) add('Median rent', `${money(s.medianRent)}/mo`, `${compact(s.rentCount)} leases, ${sw}`);
     const h = d.marketHealth;
-    if (h && h.score != null) add('Market health', `${Math.round(h.score)} / 100`, h.label || '');
+    if (h && h.score != null) add('Market health', `${Math.round(h.score)} / 100`, `${h.label || ''}, ${per(h.window === 'period' ? 'period' : h.days)}`);
     const all = state.lastYield && state.lastYield.groups && state.lastYield.groups[0];
-    if (all && all.price > 0 && all.rent > 0) add('Gross rental yield', `${((all.rent * 12 / all.price) * 100).toFixed(1)}%`, 'yearly rent ÷ price');
+    if (all && all.price > 0 && all.rent > 0) add('Gross rental yield', `${((all.rent * 12 / all.price) * 100).toFixed(1)}%`, `rent ÷ price, ${per(state.lastYield.window != null ? state.lastYield.window : state.yieldDays)}`);
     const ts = state.lastTimeSeries;
     if (ts && ts.series && ts.series.length > (ts.yoySteps || 12)) {
       const full = ts.series.filter((p) => !p.partial && p.value);
@@ -2667,10 +2670,10 @@
       ['Other filters', filters.length ? filters.map(([k, v]) => `<b>${esc(k)}:</b> ${esc(v)}`).join('<br/>') : 'None (all homes that match the above)'],
       ['Color range', esc(scaleText) + (state.reverse ? ' (colors reversed)' : '')],
       ['Minimum properties', `${minCount()} per area to be colored`],
-      ['Market health period', esc(state.healthDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.healthDays} days before the latest sale`)],
-      ['Sales · tax · rent period', esc(state.stpDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `Last ${state.stpDays} days before the latest sale`)],
-      ['Rental yield period', esc(state.yieldDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `${windowLabel(state.yieldDays)} before the latest sale`)],
-      ['Deal finder period', esc(state.dealDays === 'period' ? `Whole close period (${periodLabel(state.period)})` : `${windowLabel(state.dealDays)} of sales for the area medians`)],
+      ['Card periods', [
+        ['Market health', state.healthDays], ['Sales · tax · rent', state.stpDays],
+        ['Rental yield', state.yieldDays], ['Deal finder (area medians)', state.dealDays],
+      ].map(([k, w]) => `<b>${esc(k)}:</b> ${esc(w === 'period' ? 'whole time period' : windowLabel(w).toLowerCase())}`).join(' · ') + '<br/><span class="pc-note">Each counted back from the latest sale; the other cards use the time period above.</span>'],
       ['Records in report', esc($('#report-rows').textContent || '')],
     ];
     const tiles = pdfKeyNumbers();
