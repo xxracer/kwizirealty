@@ -292,6 +292,9 @@
   .acc-table td, .acc-table th, .cost-table td, .cost-table th { white-space: nowrap; }
   .acc-table td:first-child { white-space: normal; min-width: 14rem; }
   .acc-actions { display: flex; gap: .3rem; justify-content: flex-end; }
+  .acc-plan { white-space: nowrap; }
+  .acc-sel { width: auto; display: inline-block; font-size: .7rem; padding: .2rem .35rem; margin-left: .2rem; }
+  .acc-do { font-weight: 600; }
   .btn.sm { padding: .3rem .55rem; font-size: .7rem; }
   .chip.good { background: rgba(16,185,129,.15); color: var(--t-green, #10b981); }
   .chip.warn { background: rgba(245,158,11,.15); color: #d97706; }
@@ -988,17 +991,18 @@
               <option value="suspended">Suspended</option>
             </select>
             <button class="btn ghost" id="acc-refresh" type="button">Refresh</button>
+            <button class="btn" id="acc-new" type="button">＋ New account</button>
           </div>
           <div class="acc-wrap">
             <table class="tbl acc-table">
               <thead><tr><th>Account</th><th>Status</th><th>Joined</th><th>Last sign-in</th><th>Last active</th>
-                <th title="Ressy messages · reports · PDF exports · saved areas">This month <span class="muted">(all time)</span></th><th>Actions</th></tr></thead>
-              <tbody id="acc-list"><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
+                <th title="Ressy messages · reports · PDF exports · saved areas">This month <span class="muted">(all time)</span></th><th>Plan · status</th><th>Actions</th></tr></thead>
+              <tbody id="acc-list"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
             </table>
           </div>
           <p class="muted acc-note">Activated = the email address is verified (needed for Ressy, saved areas and every boundary).
-            <b>Suspend</b> blocks sign-in and ends every session at once (undo with <b>Restore</b>).
-            <b>Sign out</b> ends the sessions only. <b>Delete</b> removes the sign-in, profile, saved areas and activity for good.
+            In <b>Actions</b>: <b>Suspend</b> blocks sign-in and ends every session at once (undo with <b>Restore</b>);
+            <b>Sign out everywhere</b> ends the sessions only. <b>Delete</b> removes the sign-in, profile, saved areas and activity for good.
             Activity is counted from December 31, 2026, when this page was added.</p>
         </div>
       </section>
@@ -1069,10 +1073,10 @@
       <section id="view-users" class="hidden">
         <div class="view-head">
           <div>
-            <h3><span class="purple" id="ic-users"></span> System Users</h3>
-            <p>Manage who can access the system</p>
+            <h3><span class="purple" id="ic-users"></span> Access &amp; Companies</h3>
+            <p>Who can open the CMS, whether plans are enforced, company seats, and creating accounts by hand. Everyone with an account is listed in <a href="#" id="to-accounts" style="color:var(--t-blue-400);font-weight:600">Accounts</a>.</p>
           </div>
-          <button class="btn" id="u-new">＋ New User</button>
+          <button class="btn" id="u-new">＋ New Account</button>
         </div>
 
         <div class="card2" id="admins-card" hidden style="margin-bottom:1rem">
@@ -1155,13 +1159,6 @@
           <div id="companies-list"></div>
         </div>
 
-        <div>
-          <h4 class="list-head">👤 Individual Users</h4>
-          <div class="card2" style="padding:0;overflow:hidden">
-            <table class="cms-table"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th style="text-align:right">Actions</th></tr></thead>
-              <tbody id="users-list"></tbody></table>
-          </div>
-        </div>
       </section>
 
     </div>
@@ -1290,7 +1287,7 @@
     { id: 'ads', label: 'Ads Campaigns', sub: 'Manage advertisements' },
     { id: 'accounts', label: 'Accounts', sub: 'Who signed up, what they use; suspend, restore or remove' },
     { id: 'costs', label: 'Costs', sub: 'What running the site costs now, and as members grow' },
-    { id: 'users', label: 'System Users', sub: 'Manage access' },
+    { id: 'users', label: 'Access & Companies', sub: 'CMS admins, plan enforcement, company seats, new accounts' },
     { id: 'messages', label: 'Messages', sub: 'Contact Us form submissions' },
     { id: 'settings', label: 'Settings', sub: 'Your account and appearance' },
   ];
@@ -2675,40 +2672,9 @@
   $('mode-individual').addEventListener('click', () => setMode('individual'));
   $('mode-company').addEventListener('click', () => setMode('company'));
 
+  /** The people list moved to Accounts; refresh it after a change made here. */
   async function loadUsers() {
-    try {
-      const { users = [] } = await api('/api/admin/users');
-      $('users-list').innerHTML = users.length ? users.map((u) => {
-        const sub = u.subscription || {};
-        return `<tr>
-          <td style="font-weight:500">${u.name || '—'}</td>
-          <td>${u.email}${sub.plan ? `<span class="chip" style="margin-left:.5rem">👑 ${sub.plan}</span>` : ''}</td>
-          <td><span class="chip ${u.role === 'admin' ? 'owner' : ''}">${u.role === 'admin' ? '🛡' : '👤'} ${u.role || 'user'}</span></td>
-          <td style="text-align:right">
-            <select data-uplan="${u._id}" style="width:auto;font-size:.7rem;display:inline-block;margin-right:.3rem">
-              ${['Basic','Premium','Enterprise'].map((p) => `<option ${p === (sub.plan || 'Basic') ? 'selected' : ''}>${p}</option>`).join('')}
-            </select>
-            <select data-ustatus="${u._id}" style="width:auto;font-size:.7rem;display:inline-block;margin-right:.3rem">
-              ${['active','trial','expired'].map((s) => `<option ${s === (sub.status || 'active') ? 'selected' : ''}>${s}</option>`).join('')}
-            </select>
-            <button class="btn danger" data-udel="${u._id}">🗑</button>
-          </td></tr>`;
-      }).join('') : '<tr><td colspan="4" style="text-align:center;padding:2rem;color:#6b7280">No users created yet.</td></tr>';
-
-      document.querySelectorAll('[data-uplan]').forEach((el) => el.addEventListener('change', async () => {
-        await api('/api/admin/users/update', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: el.dataset.uplan, plan: el.value }) });
-        toast('Subscription saved (' + el.value + ')');
-      }));
-      document.querySelectorAll('[data-ustatus]').forEach((el) => el.addEventListener('change', async () => {
-        await api('/api/admin/users/update', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: el.dataset.ustatus, status: el.value }) });
-        toast('Status updated');
-      }));
-      document.querySelectorAll('[data-udel]').forEach((el) => el.addEventListener('click', async () => {
-        if (!confirm('Delete this user? Their sign-in is removed too.')) return;
-        await api('/api/admin/users/delete', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: el.dataset.udel }) });
-        loadUsers();
-      }));
-    } catch (err) { $('users-list').innerHTML = `<tr><td colspan="4" class="err">${err.message}</td></tr>`; }
+    if (accRows.length || state.section === 'accounts') loadAccounts();
   }
 
   // ── Accounts (admins): sign-in accounts, activity, suspend / restore ──────
@@ -2726,14 +2692,14 @@
   let accRows = [];
 
   async function loadAccounts() {
-    $('acc-list').innerHTML = '<tr><td colspan="7" class="muted">Loading…</td></tr>';
+    $('acc-list').innerHTML = '<tr><td colspan="8" class="muted">Loading…</td></tr>';
     try {
       const { accounts = [] } = await api('/api/admin/accounts');
       accRows = accounts;
       renderAccTiles();
       renderAccounts();
     } catch (err) {
-      $('acc-list').innerHTML = `<tr><td colspan="7" class="err">${escH(err.message)}</td></tr>`;
+      $('acc-list').innerHTML = `<tr><td colspan="8" class="err">${escH(err.message)}</td></tr>`;
     }
   }
 
@@ -2741,10 +2707,12 @@
 
   function renderAccTiles() {
     const now = Date.now();
-    const n = (f) => accRows.filter(f).length;
+    const real = accRows.filter((a) => !a.noSignIn);
+    const n = (f) => real.filter(f).length;
+    const orphans = accRows.length - real.length;
     const monthStart = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();
     const tiles = [
-      ['Accounts', accRows.length, 'every sign-in account'],
+      ['Accounts', real.length, 'every sign-in account'],
       ['Activated', n((a) => a.emailVerified && !a.suspended), 'email verified, not suspended'],
       ['Not activated yet', n((a) => !a.emailVerified), 'email not verified'],
       ['Active, last 7 days', n((a) => lastActive(a) > now - 7 * DAY_MS), 'signed in or used the site'],
@@ -2752,6 +2720,7 @@
       ['New this month', n((a) => (a.createdAt || 0) >= monthStart), 'joined since the 1st'],
       ['Suspended', n((a) => a.suspended), 'cannot sign in'],
     ];
+    if (orphans) tiles.push(['Profiles without sign-in', orphans, 'leftovers: delete to clean up']);
     $('acc-tiles').innerHTML = tiles.map(([k, v, s]) => `<div class="acc-tile"><div class="k">${k}</div><div class="v">${v.toLocaleString()}</div><div class="s">${s}</div></div>`).join('');
   }
 
@@ -2769,22 +2738,40 @@
     });
     const cnt = (o) => ['chat', 'report', 'pdf', 'savedArea'].map((k) => (o && o[k]) || 0).join(' · ');
     $('acc-list').innerHTML = rows.length ? rows.map((a) => {
-      const status = a.suspended ? '<span class="chip bad">Suspended</span>'
+      const status = a.noSignIn ? '<span class="chip bad" title="A profile left without its sign-in: delete it to clean up">No sign-in</span>'
+        : a.suspended ? '<span class="chip bad">Suspended</span>'
         : a.emailVerified ? '<span class="chip good">Activated</span>' : '<span class="chip warn">Not activated</span>';
+      const plan = `<select class="acc-sel" data-uplan="${a.uid}" title="Plan">${['Basic', 'Premium', 'Enterprise'].map((x) => `<option ${x === (a.plan || 'Basic') ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <select class="acc-sel" data-ustatus="${a.uid}" title="Subscription status">${['active', 'trial', 'expired'].map((x) => `<option ${x === (a.status || 'active') ? 'selected' : ''}>${x}</option>`).join('')}</select>`;
       const who = `<b>${escH(a.name || a.username || a.email.split('@')[0])}</b>${a.admin ? ' <span class="chip owner">admin</span>' : ''}
         <div class="muted">${escH(a.email)}${a.username ? ` · @${escH(a.username)}` : ''}${a.providers.includes('google.com') ? ' · Google' : ''}</div>`;
-      const acts = a.admin ? '<span class="muted">—</span>' : `
-        ${a.suspended ? `<button class="btn ghost sm" data-acc="restore" data-uid="${a.uid}">Restore</button>`
-          : `<button class="btn ghost sm" data-acc="signout" data-uid="${a.uid}" title="End every session; the account can sign in again">Sign out</button>
-             <button class="btn danger-ghost sm" data-acc="suspend" data-uid="${a.uid}" title="Block sign-in and end every session">Suspend</button>`}
-        <button class="btn danger sm" data-acc="delete" data-uid="${a.uid}" title="Remove for good">Delete</button>`;
+      const opts = a.admin ? [] : a.noSignIn ? [['delete', 'Delete leftover profile']]
+        : a.suspended ? [['restore', 'Restore'], ['delete', 'Delete…']]
+        : [['signout', 'Sign out everywhere'], ['suspend', 'Suspend…'], ['delete', 'Delete…']];
+      const acts = opts.length ? `<select class="acc-sel acc-do" data-accsel="${a.uid}" aria-label="Actions for ${escH(a.email)}">
+          <option value="">Actions…</option>${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select>`
+        : '<span class="muted" title="Admins are managed in Access &amp; Companies">—</span>';
       return `<tr>
         <td>${who}</td><td>${status}</td><td>${fmtMs(a.createdAt)}</td>
         <td>${ago(a.lastLoginAt)}</td><td>${ago(lastActive(a))}</td>
         <td><span title="Ressy · reports · PDFs · saved areas">${cnt(a.month)}</span><div class="muted">${cnt(a.counts)}</div></td>
+        <td class="acc-plan">${plan}</td>
         <td class="acc-actions">${acts}</td></tr>`;
-    }).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:1.5rem">No accounts match.</td></tr>';
-    document.querySelectorAll('[data-acc]').forEach((b) => b.addEventListener('click', () => accountAction(b.dataset.uid, b.dataset.acc)));
+    }).join('') : '<tr><td colspan="8" class="muted" style="text-align:center;padding:1.5rem">No accounts match.</td></tr>';
+    document.querySelectorAll('[data-accsel]').forEach((el) => el.addEventListener('change', () => {
+      const action = el.value;
+      el.value = '';
+      if (action) accountAction(el.dataset.accsel, action);
+    }));
+    const setSub = async (uid, patch, msg) => {
+      try {
+        await api('/api/admin/users/update', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: uid, ...patch }) });
+        const row = accRows.find((x) => x.uid === uid); if (row) Object.assign(row, patch);
+        toast(msg);
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    document.querySelectorAll('#acc-list [data-uplan]').forEach((el) => el.addEventListener('change', () => setSub(el.dataset.uplan, { plan: el.value }, `Plan saved (${el.value})`)));
+    document.querySelectorAll('#acc-list [data-ustatus]').forEach((el) => el.addEventListener('change', () => setSub(el.dataset.ustatus, { status: el.value }, `Status saved (${el.value})`)));
   }
 
   async function accountAction(uid, action) {
@@ -2806,6 +2793,9 @@
   $('acc-q').addEventListener('input', renderAccounts);
   $('acc-filter').addEventListener('change', renderAccounts);
   $('acc-refresh').addEventListener('click', loadAccounts);
+  // Accounts are created in Access & Companies (individual or company form).
+  $('acc-new').addEventListener('click', () => { show('users'); $('u-new').click(); });
+  $('to-accounts').addEventListener('click', (e) => { e.preventDefault(); show('accounts'); });
 
   // ── Costs (admins): measured usage + projected monthly cost ──────────────
   // Every price and assumption is an editable estimate (saved in config/costs).
