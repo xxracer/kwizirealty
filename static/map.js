@@ -194,7 +194,7 @@
         },
         layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
       },
-      center: [-95.3698, 29.7604],
+      center: [-95.3698, 29.7604],   // downtown Houston (see fitToAreas)
       zoom: 9.4,
       maxZoom: 18,
       maxBounds: [[-107.0, 25.7], [-93.3, 36.8]],
@@ -228,8 +228,10 @@
     });
   }
 
-  // Center the view on the areas that actually exist (the old app did the
-  // same), instead of a fixed Houston center.
+  // The zoom that shows the areas that exist (the old app did the same), but
+  // centered on downtown Houston: the ZIP areas reach much further east
+  // (Liberty, Beaumont) than west, which pushed Houston off the middle.
+  const HOUSTON = [-95.3698, 29.7604];
   function fitToAreas() {
     if (!state.map || !state.features.length) return;
     const bounds = new maplibregl.LngLatBounds();
@@ -240,9 +242,10 @@
     };
     state.features.forEach((f) => extend(f.geometry && f.geometry.coordinates));
     if (bounds.isEmpty()) return;
-    state.map.fitBounds(bounds, { padding: 24, maxZoom: 10.5, duration: 0 });
-    // Stay inside the Texas lock: fitBounds can go below the configured zoom.
-    if (state.map.getZoom() < 8) state.map.setZoom(8);
+    const cam = state.map.cameraForBounds(bounds, { padding: 24, maxZoom: 10.5 });
+    // Stay inside the Texas lock: fitting can go below the configured zoom.
+    const zoom = Math.max(8, cam && cam.zoom != null ? cam.zoom : 9.4);
+    state.map.jumpTo({ center: HOUSTON, zoom });
   }
 
   const popup = () => (state.popup = state.popup || new maplibregl.Popup({
