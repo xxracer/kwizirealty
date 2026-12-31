@@ -1563,6 +1563,7 @@ def admin_accounts(request: Request):
             "username": prof.get("username") or "",
             "phone": prof.get("phone") or "",
             "plan": (prof.get("subscription") or {}).get("plan") or "",
+            "status": (prof.get("subscription") or {}).get("status") or "",
             "admin": u["email"] in admins,
             "suspended": u["disabled"] or bool((blocked.get(u["uid"]) or {}).get("disabled")),
             "signedOutAt": (blocked.get(u["uid"]) or {}).get("since"),
@@ -1570,6 +1571,16 @@ def admin_accounts(request: Request):
             "counts": act.get("counts") or {},
             "month": (act.get("months") or {}).get(month) or {},
         })
+    # Profiles whose sign-in is gone (removed outside the CMS): listed so they can be cleaned up.
+    seen = {u["uid"] for u in auth_list}
+    for p in profiles:
+        if p.get("_id") and p["_id"] not in seen:
+            sub = p.get("subscription") or {}
+            rows.append({"uid": p["_id"], "email": (p.get("email") or "").lower(), "name": p.get("name") or "",
+                         "username": p.get("username") or "", "noSignIn": True, "emailVerified": False,
+                         "disabled": False, "suspended": False, "createdAt": p.get("createdAt"), "providers": [],
+                         "plan": sub.get("plan") or "", "status": sub.get("status") or "", "admin": False,
+                         "counts": {}, "month": {}})
     rows.sort(key=lambda r: -(r.get("lastActiveAt") or r.get("lastLoginAt") or r.get("createdAt") or 0))
     return JSONResponse({"accounts": rows, "month": month})
 
